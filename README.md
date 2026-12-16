@@ -1,0 +1,50 @@
+# NPS5 Launcher
+
+A native macOS (SwiftUI, macOS 14+) game library for a nativeps5 bundle: big-box covers, double-click to play. It is the front end of the
+bundle's `./play` and runs it as a black box (options in, exit code and log out). Design and what it takes from nxnative: [docs/design.md](docs/design.md).
+
+- Library of every game the bundle has a profile for (`nativeps5/games/<ID>/game.tsv`), with state (Not installed / Needs first start /
+  Needs shaders / Ready), last played and save.
+- Double-click or Return or A/Cross plays: `./play <ID>` in its own process group, output in `~/Library/Logs/NPS5 Launcher/<ID>.log`
+  (the previous one kept as `<ID>.prev.log`), live progress ("Translating… 12 min", "Compiling shaders… 41 %"), Stop. One game at a time.
+- Detail panel: Play, Build only, Prepare shaders, Pack (when `./play --help` lists `--pack`), Export save, log, cover, game location
+  (`--game`), add-ons on/off (`--no-dlc`).
+- Cover art comes from your own game files at run time (`sce_sys/icon0.png`, `pic1.png`) and is cached in
+  `~/Library/Application Support/NPS5 Launcher/art/`. None is in this repository or the app. A title without art gets a generated box.
+- Settings: `~/Library/Application Support/NPS5 Launcher/settings.json` ([schema](docs/settings.schema.json)): several bundles, filters,
+  per-game overrides.
+
+## Build
+
+Needs Xcode (or its Command Line Tools with Swift 5.10+).
+
+    swift test                    # unit tests (synthetic fixtures only)
+    scripts/make_app.sh           # -> build/NPS5 Launcher.app (release, arm64, icon rendered from our own artwork)
+    scripts/make_app.sh --clean   # the same, then removes .build (~250 MB)
+
+## Sign
+
+The app is built unsigned; sign it yourself:
+
+    scripts/sign.sh                                   # ad hoc: fine on this Mac
+    scripts/sign.sh "Developer ID Application: NAME (TEAMID)" --hardened
+    security find-identity -v -p codesigning          # your identities
+
+`sign.sh` prints `codesign --verify` and the Gatekeeper (`spctl`) verdict; an ad-hoc or not-notarised app is rejected by spctl, as
+expected. The notarisation commands are in the script's header. The app needs no entitlements (not sandboxed: it runs the bundle's `play`).
+
+## Install and run
+
+    cp -R "build/NPS5 Launcher.app" /Applications/
+
+Start it; if your bundle is not at `~/nativeps5-v2.0`, choose its folder (or add more under Settings). Keys: arrows move, Return plays,
+Space shows or hides the details, ⌘R refreshes, ⌘. stops. A controller works the same (d-pad/stick, A/Cross, B/Circle, Y/Triangle).
+
+On every start of a game: **the warm-up window opens and closes by itself — that is not a crash.**
+
+## Without a window
+
+    NPS5Launcher --list --bundle DIR                                  # discovery as text
+    NPS5Launcher --snapshot out.png --bundle DIR [--select ID] [--size 1440x900]   # the library view, rendered offscreen
+    NPS5Launcher --render-icon DIR                                    # the iconset PNGs
+    scripts/make_fixture.sh DIR [NPS5Launcher]                        # a synthetic bundle (invented names) to look at

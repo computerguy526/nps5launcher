@@ -1,0 +1,257 @@
+import AppKit
+import SwiftUI
+import LauncherCore
+
+/// A running play invocation.
+struct Job {
+    let titleID: String
+    let titleName: String
+    let action: PlayAction
+    let process: PlayProcess
+    var parser: ProgressParser
+    var offset: UInt64 = 0
+}
+
+struct JobResult: Identifiable {
+    let id = UUID()
+    let titleName: String
+    let action: PlayAction
+    let code: Int32
+    let message: String
+    let log: URL
+}
+
+enum LibraryFilter: String, CaseIterable { case all = "All", installed = "Installed" }
+
+@MainActor
+final class LibraryModel: ObservableObject {
+    @Published var settings: LauncherSettings
+    @Published private(set) var titles: [Title] = []
+    @Published private(set) var art: [String: ArtSet] = [:]
+    @Published private(set) var caps = PlayCapabilities()
+    @Published private(set) var bundleOK = false
+    @Published private(set) var busyPID: pid_t?
+    @Published private(set) var loading = false
+    @Published var selection: String?
+    @Published var showDetail = true
+    @Published var filter: LibraryFilter = .all
+    @Published var search = ""
+    @Published private(set) var job: Job?
+    @Published var result: JobResult?
+    @Published var tick = Date()           // drives elapsed-time labels
+    var columns = 4                        // set by the grid from its width (keyboard / pad move by real rows)
+
+    private let settingsURL: URL
+    private let persist: Bool
+    private var images: [URL: NSImage] = [:]
+    private var timer: Timer?
+    private var probing = Set<String>()
+    let volumes: URL
+
+    init(settingsURL: URL = LauncherPaths.settingsFile, persist: Bool = true, volumes: URL = URL(fileURLWithPath: "/Volumes")) {
+        self.settingsURL = settingsURL
+        self.persist = persist
+        self.volumes = volumes
+        settings = LauncherSettings.load(from: settingsURL)
+    }
+
+    var bundleRef: BundleRef { settings.currentBundle }
+    var bundle: PlayBundle { PlayBundle(root: bundleRef.url) }
+
+    var visibleTitles: [Title] {
+        var t = titles
+        if filter == .installed || !settings.showMissing { t = t.filter { $0.state != .notInstalled } }
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        if !q.isEmpty { t = t.filter { $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) } }
+        // ready first, then first start, then not installed; by name inside a group
+        let rank: [TitleState: Int] = [.ready: 0, .needsShaders: 1, .needsFirstStart: 2, .notInstalled: 3]
+        return t.sorted { (rank[$0.state]!, $0.name.lowercased()) < (rank[$1.state]!, $1.name.lowercased()) }
+    }
+    var selected: Title? { titles.first { $0.id == selection } }
+
+    func saveSettings() {
+        guard persist else { return }
+        do { try settings.save(to: settingsURL) } catch { Log.write("settings: cannot save: \(error.localizedDescription)") }
+    }
+
+    // MARK: discovery
+
+    func refresh() {
+        let b = bundle, s = settings, ref = bundleRef, vols = volumes
+        loading = true
+        Task.detached(priority: .userInitiated) {
+            let found = b.exists ? b.titles(settings: s, bundleRef: ref, volumes: vols) : []
+            let help = b.exists ? Self.helpText(b) : ""
+            let busy = b.exists ? b.busyPID() : nil
+            var arts: [String: ArtSet] = [:]
+            for t in found {
+                let cover = s.override(bundle: ref, title: t.id).cover.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+                arts[t.id] = ArtLocator.cached(ArtLocator.find(in: t.appDirs), title: t.id, cover: cover)
+            }
+            let a = arts
+            await MainActor.run { self.apply(found, help: help, busy: busy, arts: a, ok: b.exists) }
+        }
+    }
+
+    /// Synchronous discovery (snapshot mode, tests of the view).
+    func refreshNow(probe: Bool = false) {
+        let b = bundle
+        let found = b.exists ? b.titles(settings: settings, bundleRef: bundleRef, volumes: volumes) : []
+        var arts: [String: ArtSet] = [:]
+        for t in found { arts[t.id] = ArtLocator.find(in: t.appDirs) }
+        apply(found, help: b.exists ? Self.helpText(b) : "", busy: b.exists ? b.busyPID() : nil, arts: arts, ok: b.exists, probe: probe)
+    }
+
+    private func apply(_ found: [Title], help: String, busy: pid_t?, arts: [String: ArtSet], ok: Bool, probe: Bool = true) {
+        // keep a known shader state across refreshes (the probe is slow); a rebuilt app is probed again
+        let old = Dictionary(uniqueKeysWithValues: titles.map { ($0.id, $0) })
+        titles = found.map { var t = $0; if let o = old[t.id], o.built, t.built { t.shaders = o.shaders }; return t }
+        caps = PlayCapabilities(helpText: help)
+        busyPID = busy
+        art = arts
+        bundleOK = ok
+        loading = false
+        if selection == nil || !titles.contains(where: { $0.id == selection }) { selection = visibleTitles.first?.id }
+        Log.write("bundle \(bundle.root.path): \(ok ? "\(titles.count) titles (\(titles.filter { $0.state != .notInstalled }.count) installed, \(titles.filter(\.built).count) built)" : "no ./play here"); pack \(caps.pack ? "yes" : "no")")
+        if probe { for t in titles where t.built && t.shaders == .unknown { probeShaders(t.id) } }
+    }
+
+    nonisolated static func helpText(_ b: PlayBundle) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [b.playURL.path, "--help"]
+        p.currentDirectoryURL = b.root
+        let out = Pipe(); p.standardOutput = out; p.standardError = out; p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return "" }
+        let d = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    private func probeShaders(_ id: String) {
+        guard !probing.contains(id), job == nil else { return }
+        probing.insert(id)
+        let b = bundle
+        Task.detached(priority: .utility) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = ShaderProbe.arguments(bundle: b, title: id)
+            let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+            var state = ShaderCache.unknown
+            if (try? p.run()) != nil {
+                let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: killer)
+                let d = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit(); killer.cancel()
+                state = ShaderProbe.parse(output: String(decoding: d, as: UTF8.self), exitCode: p.terminationStatus)
+            }
+            let st = state
+            await MainActor.run {
+                self.probing.remove(id)
+                if let i = self.titles.firstIndex(where: { $0.id == id }) { self.titles[i].shaders = st }
+            }
+        }
+    }
+
+    // MARK: images
+
+    func image(_ url: URL?) -> NSImage? {
+        guard let url else { return nil }
+        if let i = images[url] { return i }
+        let i = NSImage(contentsOf: url)
+        images[url] = i
+        return i
+    }
+    func front(_ id: String) -> NSImage? { image(art[id]?.front) }
+    func backdrop(_ id: String) -> NSImage? { image(art[id]?.backdrop) ?? image(art[id]?.front) }
+
+    // MARK: overrides
+
+    func override(_ id: String) -> GameOverride { settings.override(bundle: bundleRef, title: id) }
+    func setOverride(_ id: String, _ change: (inout GameOverride) -> Void) {
+        var o = override(id); change(&o)
+        settings.setOverride(o, bundle: bundleRef, title: id)
+        saveSettings(); images.removeAll(); refresh()
+    }
+
+    // MARK: jobs
+
+    var canStart: Bool { job == nil && busyPID == nil && bundleOK }
+
+    func start(_ action: PlayAction, _ id: String) {
+        guard canStart, let t = titles.first(where: { $0.id == id }) ?? (action != .play ? Title(id: id, name: id) : nil) else { NSSound.beep(); return }
+        let args = CommandBuilder.arguments(bundle: bundle, title: id, action: action, override: override(id))
+        let logName: String
+        if case .unpack = action { logName = "unpack" } else { logName = id }
+        let log = LauncherPaths.logs.appendingPathComponent("\(logName).log")
+        let header = "# NPS5 Launcher \(ISO8601DateFormatter().string(from: Date())): \(action.label)\n# \(CommandBuilder.shellLine(["/bin/bash"] + args))"
+        do {
+            let p = try PlayProcess(executable: "/bin/bash", args: args, cwd: bundle.root, log: log, header: header) { [weak self] code in
+                self?.finished(code)
+            }
+            job = Job(titleID: id, titleName: t.name, action: action, process: p, parser: ProgressParser())
+            result = nil
+            Log.write("started \(action.label) \(id) pid \(p.pid), log \(log.path)")
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.poll() } }
+        } catch {
+            result = JobResult(titleName: t.name, action: action, code: -1, message: error.localizedDescription, log: log)
+        }
+    }
+
+    private func poll() {
+        tick = Date()
+        guard var j = job else { return }
+        let (text, off) = PlayProcess.readTail(j.process.log, from: j.offset)
+        if !text.isEmpty { j.parser.feed(text); j.offset = off; job = j }
+    }
+
+    private func finished(_ code: Int32) {
+        poll()
+        timer?.invalidate(); timer = nil
+        guard let j = job else { return }
+        Log.write("finished \(j.action.label) \(j.titleID): exit \(code)")
+        result = JobResult(titleName: j.titleName, action: j.action, code: code, message: PlayExit.message(code, action: j.action), log: j.process.log)
+        job = nil
+        images.removeAll()
+        // a finished build or prepare changes what the probe would say
+        if let i = titles.firstIndex(where: { $0.id == j.titleID }) { titles[i].shaders = .unknown }
+        refresh()
+    }
+
+    func stop() { job?.process.stop() }
+
+    // MARK: navigation
+
+    func move(dx: Int, dy: Int) {
+        let v = visibleTitles
+        guard !v.isEmpty else { return }
+        let i = v.firstIndex { $0.id == selection } ?? 0
+        var n = i + dx + dy * max(1, columns)
+        n = min(max(0, n), v.count - 1)
+        selection = v[n].id
+    }
+
+    func playSelected() { if let s = selection { start(.play, s) } }
+
+    func openLogs(_ id: String?) {
+        let fm = FileManager.default
+        if let id, fm.fileExists(atPath: LauncherPaths.logs.appendingPathComponent("\(id).log").path) {
+            NSWorkspace.shared.activateFileViewerSelecting([LauncherPaths.logs.appendingPathComponent("\(id).log")])
+        } else {
+            try? fm.createDirectory(at: LauncherPaths.logs, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(LauncherPaths.logs)
+        }
+    }
+}
+
+/// The launcher's own log: ~/Library/Logs/NPS5 Launcher/launcher.log (and stderr).
+enum Log {
+    static func write(_ s: String) {
+        let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
+        FileHandle.standardError.write(Data(line.utf8))
+        let u = LauncherPaths.logs.appendingPathComponent("launcher.log")
+        try? FileManager.default.createDirectory(at: LauncherPaths.logs, withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? line.write(to: u, atomically: true, encoding: .utf8) }
+    }
+}

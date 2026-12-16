@@ -1,0 +1,83 @@
+// The launcher's settings: one small JSON file, ~/Library/Application Support/NPS5 Launcher/settings.json, described by docs/settings.schema.json.
+// Schema 1 grows only by optional fields: a reader ignores fields it does not know and a field never changes its meaning (as nxnative's launcher.json).
+// Per-game overrides are stored only when set (nxnative's "saved choices": only what differs from the default is kept).
+import Foundation
+
+public struct BundleRef: Codable, Equatable, Hashable, Identifiable {
+    public var path: String     // may start with ~
+    public var label: String?
+    public var id: String { path }
+    public init(path: String, label: String? = nil) { self.path = path; self.label = label }
+    public var url: URL { URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL }
+    public var displayName: String { label?.isEmpty == false ? label! : (path as NSString).abbreviatingWithTildeInPath }
+}
+
+public struct GameOverride: Codable, Equatable {
+    public var game: String?    // --game PATH (a .pkg or a dump folder)
+    public var dlc: String?     // "off" -> --no-dlc; an absolute folder -> --dlc FOLDER; nil -> play's default (the DLC folder beside the game)
+    public var cover: String?   // an image the player chose for the box front
+    public init(game: String? = nil, dlc: String? = nil, cover: String? = nil) { self.game = game; self.dlc = dlc; self.cover = cover }
+    public var isEmpty: Bool { (game ?? "").isEmpty && (dlc ?? "").isEmpty && (cover ?? "").isEmpty }
+}
+
+public struct LauncherSettings: Codable, Equatable {
+    public static let currentSchema = 1
+    public static let defaultBundlePath = "~/nativeps5-v2.0"
+    /// The top-level keys this build reads and writes; docs/settings.schema.json must list the same (LauncherSettingsTests checks it).
+    public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games"]
+    public static let knownGameKeys: Set<String> = ["game", "dlc", "cover"]
+    public static let knownBundleKeys: Set<String> = ["path", "label"]
+
+    public var schema: Int = currentSchema
+    public var bundles: [BundleRef] = [BundleRef(path: defaultBundlePath)]
+    public var selectedBundle: String? = nil
+    public var showMissing: Bool = true
+    public var games: [String: GameOverride] = [:]   // key "<bundle path>|<title id>" or "<title id>" (every bundle)
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey { case schema, bundles, selectedBundle, showMissing, games }
+    public init(from d: Decoder) throws {   // every field optional: an older or hand-written file still loads
+        let c = try d.container(keyedBy: CodingKeys.self)
+        schema = (try? c.decodeIfPresent(Int.self, forKey: .schema)) ?? Self.currentSchema
+        bundles = (try? c.decodeIfPresent([BundleRef].self, forKey: .bundles)) ?? [BundleRef(path: Self.defaultBundlePath)]
+        if bundles.isEmpty { bundles = [BundleRef(path: Self.defaultBundlePath)] }
+        selectedBundle = try? c.decodeIfPresent(String.self, forKey: .selectedBundle)
+        showMissing = (try? c.decodeIfPresent(Bool.self, forKey: .showMissing)) ?? true
+        games = (try? c.decodeIfPresent([String: GameOverride].self, forKey: .games)) ?? [:]
+    }
+
+    public var currentBundle: BundleRef {
+        bundles.first { $0.path == selectedBundle } ?? bundles[0]
+    }
+
+    public func override(bundle: BundleRef, title: String) -> GameOverride {
+        games["\(bundle.path)|\(title)"] ?? games[title] ?? GameOverride()
+    }
+    public mutating func setOverride(_ o: GameOverride, bundle: BundleRef, title: String) {
+        let k = "\(bundle.path)|\(title)"
+        if o.isEmpty { games.removeValue(forKey: k) } else { games[k] = o }
+    }
+
+    public static func load(from url: URL) -> LauncherSettings {
+        guard let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(LauncherSettings.self, from: data) else { return LauncherSettings() }
+        return s
+    }
+    public func save(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try e.encode(self).write(to: url, options: .atomic)
+    }
+}
+
+public enum LauncherPaths {
+    public static let appName = "NPS5 Launcher"
+    public static var support: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(appName)
+    }
+    public static var settingsFile: URL { support.appendingPathComponent("settings.json") }
+    public static var artCache: URL { support.appendingPathComponent("art") }
+    public static var logs: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs").appendingPathComponent(appName)
+    }
+}

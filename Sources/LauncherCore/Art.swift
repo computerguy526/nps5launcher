@@ -1,0 +1,67 @@
+// Cover art from the player's own game files, read at run time and cached; never bundled. A PS5 game folder carries sce_sys/icon0.png
+// (square: the box front) and sce_sys/pic0.png / pic1.png (landscape key art: the backdrop). The cache keeps a copy keyed by the source's size and
+// modification time so the library draws without touching a game drive.
+import Foundation
+
+public struct ArtSet: Equatable {
+    public var front: URL?      // icon0
+    public var backdrop: URL?   // pic1 / pic0
+    public init(front: URL? = nil, backdrop: URL? = nil) { self.front = front; self.backdrop = backdrop }
+}
+
+public enum ArtLocator {
+    static let fronts = ["icon0.png", "icon0.jpg"]
+    static let backdrops = ["pic1.png", "pic0.png", "pic1.jpg", "pic0.jpg"]
+
+    /// The art in the first folder that has some (each dir is an app0 / dump root; the images are in its sce_sys/).
+    public static func find(in dirs: [URL]) -> ArtSet {
+        var a = ArtSet()
+        let fm = FileManager.default
+        for d in dirs {
+            let s = d.appendingPathComponent("sce_sys")
+            if a.front == nil { a.front = fronts.map { s.appendingPathComponent($0) }.first { fm.fileExists(atPath: $0.path) } }
+            if a.backdrop == nil { a.backdrop = backdrops.map { s.appendingPathComponent($0) }.first { fm.fileExists(atPath: $0.path) } }
+        }
+        return a
+    }
+
+    /// Copies the found art into cache/<ID>/ (front.<ext>, backdrop.<ext>) when the source changed, returns the cached set.
+    /// A previously cached set is returned when the source is gone (a drive unplugged).
+    public static func cached(_ found: ArtSet, title: String, cover: URL? = nil, cache: URL = LauncherPaths.artCache) -> ArtSet {
+        let dir = cache.appendingPathComponent(title)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return ArtSet(front: copy(cover ?? found.front, to: dir, name: "front"), backdrop: copy(found.backdrop, to: dir, name: "backdrop"))
+    }
+
+    static func copy(_ src: URL?, to dir: URL, name: String) -> URL? {
+        let fm = FileManager.default
+        let existing = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).first { $0.hasPrefix(name + ".") && !$0.hasSuffix(".stamp") }
+            .map { dir.appendingPathComponent($0) }
+        guard let src, let at = try? fm.attributesOfItem(atPath: src.path) else { return existing }
+        let stamp = "\(src.path)\t\((at[.size] as? NSNumber)?.int64Value ?? 0)\t\((at[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        let stampURL = dir.appendingPathComponent(name + ".stamp")
+        let dst = dir.appendingPathComponent(name + "." + (src.pathExtension.isEmpty ? "png" : src.pathExtension.lowercased()))
+        if let e = existing, e == dst, (try? String(contentsOf: stampURL, encoding: .utf8)) == stamp { return dst }
+        if let e = existing { try? fm.removeItem(at: e) }
+        do {
+            try fm.copyItem(at: src, to: dst)
+            try stamp.write(to: stampURL, atomically: true, encoding: .utf8)
+            return dst
+        } catch { return nil }
+    }
+}
+
+/// The shader cache's state as the bundle's own tool sees it (read only): `nps5 cache status <ID> --renderer metal` from the bundle, the same
+/// call play makes before it decides to prepare. Exit 0 / "state: prepared" = prepared.
+public enum ShaderProbe {
+    public static func arguments(bundle: PlayBundle, title: String) -> [String] {
+        let script = #"cd "$1" && export NPS5_ROOT="$1" PATH="$1/bin:$1/ps5recomp/bin:/usr/bin:/bin:/usr/sbin:/sbin" && . nativeps5/scripts/nps5-env.sh && cd nativeps5 && exec scripts/nps5 cache status "$2" --renderer metal"#
+        return ["-c", script, "nps5-launcher-probe", bundle.root.path, title]
+    }
+    public static func parse(output: String, exitCode: Int32) -> ShaderCache {
+        if let line = output.split(separator: "\n").last(where: { $0.hasPrefix("state: ") }) {
+            return line.hasSuffix("prepared") && !line.contains("not") ? .prepared : .notPrepared
+        }
+        return exitCode == 0 ? .prepared : .unknown   // no state line: the tool failed for its own reasons, we cannot tell
+    }
+}

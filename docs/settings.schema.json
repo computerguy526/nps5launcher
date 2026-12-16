@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nps5-launcher/docs/settings.schema.json",
+  "title": "NPS5 Launcher settings.json",
+  "description": "~/Library/Application Support/NPS5 Launcher/settings.json. Schema 1 grows only by optional fields: a reader ignores fields it does not know, and a field keeps its meaning. Every field is optional; a missing one takes its default.",
+  "type": "object",
+  "properties": {
+    "schema": {"description": "The file's version.", "type": "integer", "const": 1},
+    "bundles": {"description": "nativeps5 bundles (folders with ./play), in the order shown. Default: [{\"path\": \"~/nativeps5-v2.0\"}].", "type": "array", "minItems": 1,
+                "items": {"$ref": "#/$defs/bundle"}},
+    "selectedBundle": {"description": "The path of the bundle shown; absent or unknown: the first.", "type": "string"},
+    "showMissing": {"description": "Show games whose files are not found (Not installed). Default true.", "type": "boolean"},
+    "games": {"description": "Per-game overrides, only those that differ from play's defaults. Key: \"<bundle path>|<title id>\" (one bundle) or \"<title id>\" (every bundle).",
+              "type": "object", "additionalProperties": {"$ref": "#/$defs/game"}}
+  },
+  "$defs": {
+    "bundle": {"type": "object", "required": ["path"], "properties": {
+      "path": {"description": "The bundle folder; may start with ~.", "type": "string"},
+      "label": {"description": "A name to show instead of the path (\"M5\", \"External SSD\").", "type": "string"}}},
+    "game": {"type": "object", "properties": {
+      "game": {"description": "The .pkg or dump folder, passed as ./play GAME --game PATH.", "type": "string"},
+      "dlc": {"description": "\"off\": ./play --no-dlc; an absolute folder: --dlc FOLDER; absent: play's default (the DLC folder beside the game).", "type": "string"},
+      "cover": {"description": "An image file the player chose as the box front (used instead of the game's icon0).", "type": "string"}}}
+  }
+}
