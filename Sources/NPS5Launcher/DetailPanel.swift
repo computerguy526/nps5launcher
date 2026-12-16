@@ -7,6 +7,7 @@ struct DetailPanel: View {
     @ObservedObject var model: LibraryModel
     let title: Title
 
+    @State private var longPressed = false
     private var running: Bool { model.job?.titleID == title.id }
 
     var body: some View {
@@ -25,6 +26,7 @@ struct DetailPanel: View {
                 playButton
                 actions
                 Divider().overlay(Theme.line)
+                DisplaySection(model: model, title: title)
                 location
                 if model.caps.dlc { dlc }
             }
@@ -83,8 +85,9 @@ struct DetailPanel: View {
                 Label(title.state == .needsFirstStart ? "First start" : "Play", systemImage: "play.fill")
             }
             .buttonStyle(BigButtonStyle(color: Theme.accent))
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in longPressed = true })
             .disabled(!model.canStart || title.state == .notInstalled)
-            .help(model.busyPID.map { "Another ./play is running (pid \($0))" } ?? "Play (Return, or A / Cross on a controller)")
+            .help(model.busyPID.map { "Another ./play is running (pid \($0))" } ?? "Play (Return, or A / Cross on a controller). Option-click or hold to choose the display again.")
         }
     }
 

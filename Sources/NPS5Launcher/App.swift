@@ -5,6 +5,7 @@ import LauncherCore
 // Command-line modes (no window, used by scripts/make_app.sh and to check the look without screen capture):
 //   NPS5Launcher --render-icon DIR                         the AppIcon.iconset PNGs
 //   NPS5Launcher --snapshot OUT.png --bundle DIR [--select ID] [--size 1440x900]   the library view with that bundle, rendered offscreen
+//   NPS5Launcher --snapshot-sheet OUT.png [--single] [--fullscreen]   the Play sheet (display / full screen / window), offscreen
 //   NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   one job through the same code as the buttons, headless
 //   NPS5Launcher --list --bundle DIR                       discovery as text (one line per title)
 enum CLI {
@@ -31,6 +32,25 @@ enum CLI {
                 print("\(t.id)\t\(t.state.label)\t\(t.name)\tgame=\(t.gameLocation?.path ?? "-")\tsave=\(t.hasSave ? "yes" : "no")\tart=\(art.sources.isEmpty ? "placeholder" : art.sources.joined(separator: ", "))")
             }
             print("pack: \(PlayCapabilities(helpText: LibraryModel.helpText(bundle)).pack ? "yes" : "no")")
+            exit(0)
+        }
+        if let out = value("--snapshot-sheet") {   // the Play sheet with two made-up displays (--single: one), offscreen
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            MainActor.assumeIsolated {
+                let ds = [DisplayInfo(id: 1, uuid: "A", name: "Built-in Liquid Retina XDR", isBuiltin: true, isMain: true, width: 1728, height: 1117, index: 0),
+                          DisplayInfo(id: 2, uuid: "B", name: "DELL U2723QE", isBuiltin: false, isMain: false, width: 3840, height: 2160, index: 1)]
+                var d = LaunchDraft(displays: a.contains("--single") ? [ds[0]] : ds, start: nil)
+                if a.contains("--fullscreen") { d.mode = .fullscreen }
+                struct Host: View {
+                    @State var d: LaunchDraft
+                    var body: some View {
+                        ZStack { Theme.bg; LaunchSheetView(titleName: "God of War Sons of Sparta", reason: .first, draft: $d, onPlay: {}, onSkip: {}, onCancel: {}).shadow(radius: 20) }
+                    }
+                }
+                let w = d.multiple ? 640.0 : 560.0
+                do { try Render.window(Host(d: d), size: CGSize(width: w, height: d.mode == .window ? 540 : 500), to: URL(fileURLWithPath: out)); print("snapshot: \(out)") }
+                catch { fputs("snapshot: \(error)\n", stderr); exit(1) }
+            }
             exit(0)
         }
         if let out = value("--snapshot"), let b = value("--bundle") {

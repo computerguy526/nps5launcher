@@ -20,6 +20,11 @@
     "game": {"type": "object", "properties": {
       "game": {"description": "The .pkg or dump folder, passed as ./play GAME --game PATH.", "type": "string"},
       "dlc": {"description": "\"off\": ./play --no-dlc; an absolute folder: --dlc FOLDER; absent: play's default (the DLC folder beside the game).", "type": "string"},
-      "cover": {"description": "An image file the player chose as the box front (used instead of the game's icon0).", "type": "string"}}}
+      "cover": {"description": "An image file the player chose as the box front (used instead of the game's icon0).", "type": "string"},
+      "launchMode": {"description": "The saved answer of the Play sheet: \"window\" or \"fullscreen\". Absent: the sheet asks at the first Play.", "type": "string", "enum": ["window", "fullscreen"]},
+      "launchDisplay": {"description": "UUID of the display (CGDisplayCreateUUIDFromDisplayID). Absent: the main screen. A display that is not connected asks again.", "type": "string"},
+      "launchDisplayName": {"description": "The display's name, only to say which one is missing.", "type": "string"},
+      "launchPercent": {"description": "Window size as a percentage of the display, 33-100 (NPS5_WINDOW_PERCENT). Default 80.", "type": "integer", "minimum": 33, "maximum": 100},
+      "launchAsk": {"description": "true: ask where and how to launch at every Play (\"Ask every time\").", "type": "boolean"}}}
   }
 }

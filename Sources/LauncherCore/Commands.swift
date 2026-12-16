@@ -23,7 +23,8 @@ public enum Notices {
 
 public enum CommandBuilder {
     /// argv for /bin/bash, starting with the play script itself (play is run through bash so a lost +x bit does not matter).
-    public static func arguments(bundle: PlayBundle, title: String, action: PlayAction, override: GameOverride = GameOverride()) -> [String] {
+    public static func arguments(bundle: PlayBundle, title: String, action: PlayAction, override: GameOverride = GameOverride(),
+                                  launch: LaunchChoice? = nil, displays: [DisplayInfo] = []) -> [String] {
         var a = [bundle.playURL.path]
         switch action {
         case .pack: return a + ["--pack", title]
@@ -40,6 +41,7 @@ public enum CommandBuilder {
         }
         if action == .buildOnly { a.append("--build-only") }
         if action == .prepareOnly { a.append("--prepare-only") }
+        if action == .play, let l = launch { a += LaunchPolicy.playArguments(l, displays: displays) }   // last: everything after -- goes to nps5 run
         return a
     }
 

@@ -21,6 +21,15 @@ struct JobResult: Identifiable {
     let log: URL
 }
 
+/// The "where and how" sheet that Play opens when nothing is saved for the game (or it is asked every time).
+struct LaunchSheet: Identifiable {
+    let id = UUID()
+    let titleID: String
+    let titleName: String
+    let reason: LaunchAsk
+    var draft: LaunchDraft
+}
+
 enum LibraryFilter: String, CaseIterable { case all = "All", installed = "Installed" }
 
 @MainActor
@@ -38,6 +47,7 @@ final class LibraryModel: ObservableObject {
     @Published var search = ""
     @Published private(set) var job: Job?
     @Published var result: JobResult?
+    @Published var launchSheet: LaunchSheet?
     @Published var tick = Date()           // drives elapsed-time labels
     var columns = 4                        // set by the grid from its width (keyboard / pad move by real rows)
 
@@ -181,9 +191,33 @@ final class LibraryModel: ObservableObject {
 
     var canStart: Bool { job == nil && busyPID == nil && bundleOK }
 
-    func start(_ action: PlayAction, _ id: String) {
+    /// Play with the display question: the saved choice starts at once; none saved, "Ask every time", a missing display or
+    /// forceAsk (Option-click, long-press) opens the sheet first. Only .play asks; every other action starts as before.
+    func requestPlay(_ id: String, forceAsk: Bool = false) {
+        guard canStart, launchSheet == nil, let t = titles.first(where: { $0.id == id }), t.state != .notInstalled else { NSSound.beep(); return }
+        let displays = Displays.current()
+        switch LaunchPolicy.resolve(override(id), displays: displays, forceAsk: forceAsk) {
+        case .launch(let c): start(.play, id, launch: c)
+        case .ask(let why): launchSheet = LaunchSheet(titleID: id, titleName: t.name, reason: why, draft: LaunchDraft(displays: displays, start: LaunchPolicy.effective(override(id), displays: displays)))
+        }
+    }
+    /// The sheet's answer: remember it (optional) and start. skip = the defaults (80 % window, main screen), nothing saved.
+    func confirmLaunch(skip: Bool = false) {
+        guard let sheet = launchSheet else { return }
+        launchSheet = nil
+        let displays = sheet.draft.displays
+        if skip { start(.play, sheet.titleID, launch: .default, displays: displays); return }
+        let c = sheet.draft.choice
+        if sheet.draft.remember { setOverride(sheet.titleID) { LaunchPolicy.remember(c, displays: displays, in: &$0) } }
+        start(.play, sheet.titleID, launch: c, displays: displays)
+    }
+    func cancelLaunch() { launchSheet = nil }
+
+    func start(_ action: PlayAction, _ id: String, launch: LaunchChoice? = nil, displays: [DisplayInfo]? = nil) {
         guard canStart, let t = titles.first(where: { $0.id == id }) ?? (action != .play ? Title(id: id, name: id) : nil) else { NSSound.beep(); return }
-        let args = CommandBuilder.arguments(bundle: bundle, title: id, action: action, override: override(id))
+        let ds = displays ?? (action == .play ? Displays.current() : [])
+        let choice = action == .play ? (launch ?? LaunchPolicy.effective(override(id), displays: ds)) : nil
+        let args = CommandBuilder.arguments(bundle: bundle, title: id, action: action, override: override(id), launch: choice, displays: ds)
         let logName: String
         if case .unpack = action { logName = "unpack" } else { logName = id }
         let log = LauncherPaths.logs.appendingPathComponent("\(logName).log")
@@ -243,7 +277,7 @@ final class LibraryModel: ObservableObject {
         selection = v[n].id
     }
 
-    func playSelected() { if let s = selection { start(.play, s) } }
+    func playSelected(ask: Bool = false) { if let s = selection { requestPlay(s, forceAsk: ask) } }
 
     func openLogs(_ id: String?) {
         let fm = FileManager.default

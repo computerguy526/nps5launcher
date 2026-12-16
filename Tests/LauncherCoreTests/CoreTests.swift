@@ -59,9 +59,11 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(Set((defs["game"]?["properties"] as? [String: Any] ?? [:]).keys), LauncherSettings.knownGameKeys)
         XCTAssertEqual(Set((defs["bundle"]?["properties"] as? [String: Any] ?? [:]).keys), LauncherSettings.knownBundleKeys)
         // and what the encoder writes is within the schema
-        var s = LauncherSettings(); s.selectedBundle = "x"; s.games["PPSA00001"] = GameOverride(game: "a", dlc: "off", cover: "c")
+        var s = LauncherSettings(); s.selectedBundle = "x"; s.games["PPSA00001"] = GameOverride(game: "a", dlc: "off", cover: "c", launchMode: "window", launchDisplay: "u", launchDisplayName: "n", launchPercent: 80, launchAsk: true)
         let written = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any])
         XCTAssertTrue(Set(written.keys).isSubset(of: props))
+        let wg = try XCTUnwrap((written["games"] as? [String: [String: Any]])?["PPSA00001"])
+        XCTAssertEqual(Set(wg.keys), LauncherSettings.knownGameKeys)   // every game field is written and in the schema
         XCTAssertEqual(o["properties"].flatMap { ($0 as? [String: Any])?["schema"] as? [String: Any] }?["const"] as? Int, LauncherSettings.currentSchema)
     }
 }

@@ -26,9 +26,12 @@ final class Gamepad {
     private func attach(_ c: GCController) {
         guard let g = c.extendedGamepad else { return }
         Log.write("controller: \(c.vendorName ?? "?") connected")
-        g.buttonA.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { $0.playSelected() } } } }
-        g.buttonB.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { $0.showDetail = false } } } }
+        g.buttonA.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { $0.launchSheet != nil ? $0.confirmLaunch() : $0.playSelected() } } } }
+        g.buttonB.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { if $0.launchSheet != nil { $0.cancelLaunch() } else { $0.showDetail = false } } } } }
         g.buttonY.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { $0.showDetail = true } } } }
+        g.leftShoulder.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { $0.launchSheet?.draft.bumpPercent(-5) } } } }
+        g.rightShoulder.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { $0.launchSheet?.draft.bumpPercent(5) } } } }
+        g.buttonX.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { if $0.launchSheet == nil { $0.playSelected(ask: true) } } } } }
         g.buttonMenu.pressedChangedHandler = { [weak self] _, _, down in if down { MainActor.assumeIsolated { self?.press { $0.refresh() } } } }
         g.dpad.valueChangedHandler = { [weak self] _, x, y in MainActor.assumeIsolated { self?.stick(x, y) } }
         g.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in MainActor.assumeIsolated { self?.stick(x, y) } }
@@ -54,5 +57,11 @@ final class Gamepad {
             }
         }
     }
-    private func step() { press { [dir] in $0.move(dx: dir.0, dy: dir.1) } }
+    private func step() {
+        press { [dir] m in
+            if m.launchSheet != nil {   // the sheet is open: left/right pick the display, up/down flip full screen / window
+                if dir.0 != 0 { m.launchSheet?.draft.cycleDisplay(dir.0) } else if dir.1 != 0 { m.launchSheet?.draft.toggleMode() }
+            } else { m.move(dx: dir.0, dy: dir.1) }
+        }
+    }
 }

@@ -27,6 +27,11 @@ struct LibraryView: View {
         .animation(.easeOut(duration: 0.25), value: model.showDetail)
         .preferredColorScheme(.dark)
         .frame(minWidth: 980, minHeight: 620)
+        .sheet(item: Binding(get: { model.launchSheet }, set: { if $0 == nil { model.cancelLaunch() } })) { sheet in
+            LaunchSheetView(titleName: sheet.titleName, reason: sheet.reason,
+                            draft: Binding(get: { model.launchSheet?.draft ?? sheet.draft }, set: { model.launchSheet?.draft = $0 }),
+                            onPlay: { model.confirmLaunch() }, onSkip: { model.confirmLaunch(skip: true) }, onCancel: { model.cancelLaunch() })
+        }
     }
 
     private var grid: some View {
@@ -38,7 +43,7 @@ struct LibraryView: View {
                         ForEach(model.visibleTitles) { t in
                             CoverTile(model: model, title: t, selected: model.selection == t.id)
                                 .id(t.id)
-                                .onTapGesture(count: 2) { model.selection = t.id; model.start(.play, t.id) }
+                                .onTapGesture(count: 2) { model.selection = t.id; model.requestPlay(t.id, forceAsk: NSEvent.modifierFlags.contains(.option)) }
                                 .simultaneousGesture(TapGesture().onEnded { model.selection = t.id; gridFocused = true })
                                 .contextMenu { TitleMenu(model: model, title: t) }
                         }
@@ -152,7 +157,7 @@ struct TitleMenu: View {
     @ObservedObject var model: LibraryModel
     let title: Title
     var body: some View {
-        Button("Play") { model.start(.play, title.id) }.disabled(!model.canStart || title.state == .notInstalled)
+        Button("Play") { model.requestPlay(title.id) }.disabled(!model.canStart || title.state == .notInstalled)
         Button("Build only") { model.start(.buildOnly, title.id) }.disabled(!model.canStart || title.state == .notInstalled)
         Button("Prepare shaders") { model.start(.prepareOnly, title.id) }.disabled(!model.canStart || title.state == .notInstalled)
         if model.caps.pack { Button("Pack for another Mac") { model.start(.pack, title.id) }.disabled(!model.canStart || !title.built) }

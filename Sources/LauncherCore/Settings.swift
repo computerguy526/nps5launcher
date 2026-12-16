@@ -16,8 +16,19 @@ public struct GameOverride: Codable, Equatable {
     public var game: String?    // --game PATH (a .pkg or a dump folder)
     public var dlc: String?     // "off" -> --no-dlc; an absolute folder -> --dlc FOLDER; nil -> play's default (the DLC folder beside the game)
     public var cover: String?   // an image the player chose for the box front
-    public init(game: String? = nil, dlc: String? = nil, cover: String? = nil) { self.game = game; self.dlc = dlc; self.cover = cover }
-    public var isEmpty: Bool { (game ?? "").isEmpty && (dlc ?? "").isEmpty && (cover ?? "").isEmpty }
+    public var launchMode: String?          // "window" | "fullscreen": the saved answer of the Play sheet (nil = not asked yet)
+    public var launchDisplay: String?       // the display's UUID (CGDisplayCreateUUIDFromDisplayID); nil = the main screen
+    public var launchDisplayName: String?   // its name, to say which one is missing
+    public var launchPercent: Int?          // window size, 33...100 % of the display (default 80)
+    public var launchAsk: Bool?             // true = "Ask every time"
+    public init(game: String? = nil, dlc: String? = nil, cover: String? = nil, launchMode: String? = nil, launchDisplay: String? = nil,
+                launchDisplayName: String? = nil, launchPercent: Int? = nil, launchAsk: Bool? = nil) {
+        self.game = game; self.dlc = dlc; self.cover = cover
+        self.launchMode = launchMode; self.launchDisplay = launchDisplay; self.launchDisplayName = launchDisplayName; self.launchPercent = launchPercent; self.launchAsk = launchAsk
+    }
+    public var isEmpty: Bool {
+        (game ?? "").isEmpty && (dlc ?? "").isEmpty && (cover ?? "").isEmpty && launchMode == nil && launchDisplay == nil && launchPercent == nil && launchAsk == nil
+    }
 }
 
 public struct LauncherSettings: Codable, Equatable {
@@ -25,7 +36,7 @@ public struct LauncherSettings: Codable, Equatable {
     public static let defaultBundlePath = "~/nativeps5-v2.0"
     /// The top-level keys this build reads and writes; docs/settings.schema.json must list the same (LauncherSettingsTests checks it).
     public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games"]
-    public static let knownGameKeys: Set<String> = ["game", "dlc", "cover"]
+    public static let knownGameKeys: Set<String> = ["game", "dlc", "cover", "launchMode", "launchDisplay", "launchDisplayName", "launchPercent", "launchAsk"]
     public static let knownBundleKeys: Set<String> = ["path", "label"]
 
     public var schema: Int = currentSchema
