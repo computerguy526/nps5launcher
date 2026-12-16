@@ -5,6 +5,7 @@ import LauncherCore
 // Command-line modes (no window, used by scripts/make_app.sh and to check the look without screen capture):
 //   NPS5Launcher --render-icon DIR                         the AppIcon.iconset PNGs
 //   NPS5Launcher --snapshot OUT.png --bundle DIR [--select ID] [--size 1440x900]   the library view with that bundle, rendered offscreen
+//   NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   one job through the same code as the buttons, headless
 //   NPS5Launcher --list --bundle DIR                       discovery as text (one line per title)
 enum CLI {
     static func run() -> Bool {
@@ -15,6 +16,12 @@ enum CLI {
             do { try MainActor.assumeIsolated { try Render.iconset(to: URL(fileURLWithPath: dir)) } }
             catch { fputs("render-icon: \(error)\n", stderr); exit(1) }
             exit(0)
+        }
+        if a.contains("--run") {
+            guard let req = RunRequest.parse(a) else { fputs("usage: --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after SECONDS]\n", stderr); exit(2) }
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            let code = MainActor.assumeIsolated { HeadlessRun.run(req) }
+            exit(code)
         }
         if a.contains("--list"), let b = value("--bundle") {
             let bundle = PlayBundle(root: URL(fileURLWithPath: b))
@@ -102,5 +109,43 @@ struct NPS5LauncherApp: App {
             }
         }
         Settings { SettingsView(model: model) }
+    }
+}
+
+/// The --run mode: LibraryModel.start / stop (the buttons' own path), the run loop spinning, progress and the result as text. Exit code = play's.
+@MainActor
+enum HeadlessRun {
+    static func run(_ req: RunRequest) -> Int32 {
+        var settingsURL = LauncherPaths.settingsFile
+        if let b = req.bundle {   // a throw-away settings file: the user's own settings are neither read nor changed
+            settingsURL = FileManager.default.temporaryDirectory.appendingPathComponent("nps5-launcher-run-\(getpid()).json")
+            var s = LauncherSettings(); s.bundles = [BundleRef(path: b)]
+            try? s.save(to: settingsURL)
+        }
+        defer { if req.bundle != nil { try? FileManager.default.removeItem(at: settingsURL) } }
+        let m = LibraryModel(settingsURL: settingsURL, persist: false)
+        m.refreshNow()
+        guard m.bundleOK else { fputs("run: no ./play bundle at \(m.bundle.root.path)\n", stderr); return 4 }
+        m.start(req.action, req.titleID)
+        guard m.job != nil else {
+            if let r = m.result { print("run: \(r.message)"); return 1 }
+            fputs("run: cannot start (another job or a ./play is already running)\n", stderr); return 6
+        }
+        if req.action.startsGame { print("notice: \(Notices.warmUp)") }
+        let t0 = Date(); var lastSummary = ""; var stopped = false
+        while m.job != nil {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            if let j = m.job {
+                let s = j.parser.summary()
+                if s != lastSummary { lastSummary = s; print(String(format: "[%5.0fs] %@", Date().timeIntervalSince(t0), s)); fflush(stdout) }
+            }
+            if let sa = req.stopAfter, !stopped, Date().timeIntervalSince(t0) >= sa {
+                stopped = true; print("[stop] \(sa)s reached: Stop (SIGTERM to the group)"); m.stop()
+            }
+        }
+        guard let r = m.result else { return 1 }
+        print(String(format: "result: exit %d after %.0fs: %@", r.code, Date().timeIntervalSince(t0), r.message))
+        print("log: \(r.log.path)")
+        return r.code
     }
 }

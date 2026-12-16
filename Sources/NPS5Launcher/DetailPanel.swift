@@ -171,7 +171,7 @@ struct JobBar: View {
                         .keyboardShortcut(".", modifiers: .command).tint(Theme.danger)
                 }
                 if j.action.startsGame {
-                    Label("The warm-up window opens and closes by itself — not a crash. The game comes after it.", systemImage: "info.circle")
+                    Label(Notices.warmUp, systemImage: "info.circle")
                         .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.first)
                 }
             } else if let r = model.result {

@@ -205,3 +205,31 @@ final class RunnerTests: XCTestCase {
         XCTAssertEqual(PlayProcess.readTail(u, from: 6).0, "")
     }
 }
+
+final class RunRequestTests: XCTestCase {
+    func testParse() {
+        XCTAssertEqual(RunRequest.parse(["x", "--run", "SPARTA"]), RunRequest(titleID: "SPARTA", action: .play, bundle: nil, stopAfter: nil))
+        let r = RunRequest.parse(["x", "--run", "SPARTA", "--action", "build", "--bundle", "/b", "--stop-after", "12.5"])
+        XCTAssertEqual(r?.action, .buildOnly); XCTAssertEqual(r?.bundle, "/b"); XCTAssertEqual(r?.stopAfter, 12.5)
+        XCTAssertEqual(RunRequest.parse(["--run", "A", "--action", "prepare"])?.action, .prepareOnly)
+    }
+    func testParseRejects() {
+        XCTAssertNil(RunRequest.parse(["--list"]))
+        XCTAssertNil(RunRequest.parse(["--run"]))
+        XCTAssertNil(RunRequest.parse(["--run", "--action", "play"]))
+        XCTAssertNil(RunRequest.parse(["--run", "A", "--action", "nuke"]))
+        XCTAssertNil(RunRequest.parse(["--run", "A", "--stop-after", "soon"]))
+    }
+}
+
+final class NoticeTests: XCTestCase {
+    func testWarmUpNoticeSaysNotACrash() {
+        XCTAssertTrue(Notices.warmUp.contains("not a crash"))
+        XCTAssertTrue(PlayAction.play.startsGame); XCTAssertFalse(PlayAction.buildOnly.startsGame)
+    }
+    func testExitMessages() {
+        XCTAssertEqual(PlayExit.message(0, action: .play), "The game ended normally.")
+        XCTAssertTrue(PlayExit.message(143, action: .play).hasPrefix("Stopped."))
+        XCTAssertFalse(PlayExit.isFailure(143))
+    }
+}

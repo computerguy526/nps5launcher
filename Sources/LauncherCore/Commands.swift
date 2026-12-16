@@ -17,6 +17,10 @@ public enum PlayAction: Equatable {
     public var startsGame: Bool { self == .play }
 }
 
+public enum Notices {
+    public static let warmUp = "The warm-up window opens and closes by itself — not a crash. The game comes after it."
+}
+
 public enum CommandBuilder {
     /// argv for /bin/bash, starting with the play script itself (play is run through bash so a lost +x bit does not matter).
     public static func arguments(bundle: PlayBundle, title: String, action: PlayAction, override: GameOverride = GameOverride()) -> [String] {
@@ -65,4 +69,29 @@ public enum PlayExit {
         }
     }
     public static func isFailure(_ code: Int32) -> Bool { !(code == 0 || code == 130 || code == 143) }
+}
+
+/// `NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after SECONDS]`: the headless entry
+/// that drives the same job path as a double-click (LibraryModel.start / stop), for scripts and tests.
+public struct RunRequest: Equatable {
+    public var titleID: String
+    public var action: PlayAction = .play
+    public var bundle: String?
+    public var stopAfter: Double?
+    public static func parse(_ a: [String]) -> RunRequest? {
+        func value(_ k: String) -> String? { a.firstIndex(of: k).flatMap { $0 + 1 < a.count ? a[$0 + 1] : nil } }
+        guard let id = value("--run"), !id.isEmpty, !id.hasPrefix("--") else { return nil }
+        var r = RunRequest(titleID: id)
+        switch value("--action") ?? "play" {
+        case "play": r.action = .play
+        case "build", "build-only": r.action = .buildOnly
+        case "prepare", "prepare-only": r.action = .prepareOnly
+        case "pack": r.action = .pack
+        case "export", "export-save": r.action = .exportSave
+        default: return nil
+        }
+        r.bundle = value("--bundle")
+        if let s = value("--stop-after") { guard let d = Double(s), d >= 0 else { return nil }; r.stopAfter = d }
+        return r
+    }
 }
