@@ -20,7 +20,8 @@ enum CLI {
             let bundle = PlayBundle(root: URL(fileURLWithPath: b))
             guard bundle.exists else { fputs("no ./play bundle at \(b)\n", stderr); exit(4) }
             for t in bundle.titles() {
-                print("\(t.id)\t\(t.state.label)\t\(t.name)\tgame=\(t.gameLocation?.path ?? "-")\tsave=\(t.hasSave ? "yes" : "no")\tart=\(ArtLocator.find(in: t.appDirs).front != nil ? "yes" : "no")")
+                let art = ArtLocator.resolve(bundle: bundle, title: t)
+                print("\(t.id)\t\(t.state.label)\t\(t.name)\tgame=\(t.gameLocation?.path ?? "-")\tsave=\(t.hasSave ? "yes" : "no")\tart=\(art.sources.isEmpty ? "placeholder" : art.sources.joined(separator: ", "))")
             }
             print("pack: \(PlayCapabilities(helpText: LibraryModel.helpText(bundle)).pack ? "yes" : "no")")
             exit(0)

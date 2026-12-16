@@ -25,6 +25,27 @@ public enum ArtLocator {
         return a
     }
 
+    /// Every source in order: the player's chosen cover, sce_sys of a dump / unpacked app0, the package's own plain entries, and for the
+    /// backdrop a frame of the newest run. Returns the cached files and a short word per source (for --list and the detail panel).
+    public static func resolve(bundle: PlayBundle, title: Title, cover: URL? = nil, cache: URL = LauncherPaths.artCache, frames: Bool = true) -> (art: ArtSet, sources: [String]) {
+        let dir = cache.appendingPathComponent(title.id)
+        var src: [String] = []
+        let found = find(in: title.appDirs)
+        if found.front != nil { src.append("icon0 (game folder)") }
+        if found.backdrop != nil { src.append("key art (game folder)") }
+        var art = cached(found, title: title.id, cover: cover, cache: cache)
+        if cover != nil { src.insert("cover (chosen)", at: 0) }
+        if let pkg = title.gameLocation, pkg.pathExtension.lowercased() == "pkg" || (try? PkgArt.entries(pkg)) != nil, art.front == nil || art.backdrop == nil {
+            let p = PkgArt.extractArt(pkg, to: dir.appendingPathComponent("pkg"))
+            if art.front == nil, let f = p.front { art.front = f; src.append("icon0 (package)") }
+            if art.backdrop == nil, let b = p.backdrop { art.backdrop = b; src.append("key art (package)") }
+        }
+        if frames, art.backdrop == nil, let f = FrameArt.backdrop(bundle: bundle, title: title.id, dir: dir) {
+            art.backdrop = f; src.append("frame (last run)")
+        }
+        return (art, src)
+    }
+
     /// Copies the found art into cache/<ID>/ (front.<ext>, backdrop.<ext>) when the source changed, returns the cached set.
     /// A previously cached set is returned when the source is gone (a drive unplugged).
     public static func cached(_ found: ArtSet, title: String, cover: URL? = nil, cache: URL = LauncherPaths.artCache) -> ArtSet {

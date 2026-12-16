@@ -86,7 +86,7 @@ final class LibraryModel: ObservableObject {
             var arts: [String: ArtSet] = [:]
             for t in found {
                 let cover = s.override(bundle: ref, title: t.id).cover.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-                arts[t.id] = ArtLocator.cached(ArtLocator.find(in: t.appDirs), title: t.id, cover: cover)
+                arts[t.id] = ArtLocator.resolve(bundle: b, title: t, cover: cover).art
             }
             let a = arts
             await MainActor.run { self.apply(found, help: help, busy: busy, arts: a, ok: b.exists) }
@@ -98,7 +98,10 @@ final class LibraryModel: ObservableObject {
         let b = bundle
         let found = b.exists ? b.titles(settings: settings, bundleRef: bundleRef, volumes: volumes) : []
         var arts: [String: ArtSet] = [:]
-        for t in found { arts[t.id] = ArtLocator.find(in: t.appDirs) }
+        for t in found {
+            let cover = override(t.id).cover.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            arts[t.id] = ArtLocator.resolve(bundle: b, title: t, cover: cover).art
+        }
         apply(found, help: b.exists ? Self.helpText(b) : "", busy: b.exists ? b.busyPID() : nil, arts: arts, ok: b.exists, probe: probe)
     }
 
@@ -219,6 +222,15 @@ final class LibraryModel: ObservableObject {
     }
 
     func stop() { job?.process.stop() }
+
+    /// "Use a frame from my last play": the picked mid-run frame, cropped square, becomes this game's cover.
+    func hasFrames(_ id: String) -> Bool { !FrameArt.frames(bundle: bundle, title: id).isEmpty }
+    func useFrameCover(_ id: String) {
+        guard let f = FrameArt.pick(FrameArt.frames(bundle: bundle, title: id)) else { NSSound.beep(); return }
+        let out = LauncherPaths.artCache.appendingPathComponent(id).appendingPathComponent("frame-cover-\(Int(Date().timeIntervalSince1970)).png")
+        guard FrameArt.write(f, crop: .square, to: out) else { NSSound.beep(); return }
+        setOverride(id) { $0.cover = out.path }
+    }
 
     // MARK: navigation
 

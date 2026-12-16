@@ -97,6 +97,8 @@ struct DetailPanel: View {
             if model.caps.exportSave { action("Export save", "square.and.arrow.up", model.canStart && title.hasSave) { model.start(.exportSave, title.id) } }
             action("Open log", "doc.text.magnifyingglass", true) { model.openLogs(title.id) }
             action("Choose cover…", "photo", true) { chooseCover() }
+            if model.hasFrames(title.id) { action("Cover from last play", "film", true) { model.useFrameCover(title.id) } }
+            if model.override(title.id).cover != nil { action("Game's own cover", "arrow.uturn.backward", true) { model.setOverride(title.id) { $0.cover = nil } } }
         }
     }
     private func action(_ label: String, _ icon: String, _ enabled: Bool, _ run: @escaping () -> Void) -> some View {

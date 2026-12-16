@@ -9,8 +9,10 @@ bundle's `./play` and runs it as a black box (options in, exit code and log out)
   (the previous one kept as `<ID>.prev.log`), live progress ("Translating… 12 min", "Compiling shaders… 41 %"), Stop. One game at a time.
 - Detail panel: Play, Build only, Prepare shaders, Pack (when `./play --help` lists `--pack`), Export save, log, cover, game location
   (`--game`), add-ons on/off (`--no-dlc`).
-- Cover art comes from your own game files at run time (`sce_sys/icon0.png`, `pic1.png`) and is cached in
-  `~/Library/Application Support/NPS5 Launcher/art/`. None is in this repository or the app. A title without art gets a generated box.
+- Cover art comes from your own game files at run time: `icon0.png` / `pic1.png` read straight from the `.pkg` (no first start
+  needed) or from a dump's `sce_sys/`, a frame of your last run as backdrop or (on request) cover. Cached in
+  `~/Library/Application Support/NPS5 Launcher/art/` (`NPS5_LAUNCHER_CACHE` moves it). None is in this repository or the app.
+  A title without art gets a generated box. No online lookup.
 - Settings: `~/Library/Application Support/NPS5 Launcher/settings.json` ([schema](docs/settings.schema.json)): several bundles, filters,
   per-game overrides.
 

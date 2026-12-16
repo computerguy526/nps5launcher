@@ -1,38 +1,96 @@
 import SwiftUI
 import LauncherCore
 
-/// A generated box front for a title without art: a gradient whose hue comes from the title ID, soft rings, the name set large.
+/// A generated box front for a title without art. Everything comes from a stable hash of the title ID: a two-hue gradient with a soft glow,
+/// a faint pattern (rings, diagonal bands or a dot grid), a monogram emblem in one of three badge shapes, and the name set large.
 struct PlaceholderCover: View {
     let id: String
     let name: String
     var body: some View {
-        let h = Self.hue(id)
-        ZStack {
-            LinearGradient(colors: [Color(hue: h, saturation: 0.55, brightness: 0.42), Color(hue: (h + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.16)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            GeometryReader { g in
-                ZStack {
-                    ForEach(0..<4) { i in
-                        Circle().stroke(Color.white.opacity(0.07 - Double(i) * 0.012), lineWidth: 1.2)
-                            .frame(width: g.size.width * (0.55 + CGFloat(i) * 0.35))
-                    }
+        let x = Self.hash(id)
+        let h = Double(x % 360) / 360, h2 = (h + 0.11 + Double((x >> 9) % 8) / 100).truncatingRemainder(dividingBy: 1)
+        GeometryReader { g in
+            let s = g.size
+            ZStack {
+                LinearGradient(colors: [Color(hue: h, saturation: 0.62, brightness: 0.50), Color(hue: h2, saturation: 0.78, brightness: 0.14)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [Color(hue: (h + 0.5).truncatingRemainder(dividingBy: 1), saturation: 0.45, brightness: 1).opacity(0.28), .clear],
+                               center: .init(x: 0.85, y: 0.12), startRadius: 0, endRadius: s.width * 0.9)
+                pattern(Int((x >> 4) % 3), s).opacity(0.10)
+                if s.width > 120 {
+                    emblem(Int((x >> 7) % 3), size: s.width * 0.36, hue: h)
+                        .position(x: s.width * 0.5, y: s.height * (name.isEmpty ? 0.5 : 0.36))
                 }
-                .position(x: g.size.width * 0.82, y: g.size.height * 0.2)
+                LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
+                if !name.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Spacer()
+                        Text(name).font(.system(size: 19, weight: .heavy, design: .rounded)).foregroundStyle(.white.opacity(0.95))
+                            .lineLimit(2).minimumScaleFactor(0.6).shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+                        Text(id).font(.system(size: 9.5, weight: .semibold, design: .monospaced)).foregroundStyle(.white.opacity(0.5))
+                    }
+                    .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Spacer()
-                Text(name).font(.system(size: 22, weight: .heavy, design: .rounded)).foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(3).minimumScaleFactor(0.6).shadow(color: .black.opacity(0.35), radius: 6, y: 2)
-                Text(id).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.white.opacity(0.5))
-            }
-            .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
         .clipped()
     }
-    static func hue(_ id: String) -> Double {
+
+    @ViewBuilder private func pattern(_ kind: Int, _ s: CGSize) -> some View {
+        switch kind {
+        case 0:
+            ZStack { ForEach(0..<6) { i in Circle().stroke(.white, lineWidth: 1.2).frame(width: s.width * (0.3 + CGFloat(i) * 0.28)) } }
+                .position(x: s.width * 0.85, y: s.height * 0.15)
+        case 1:
+            Canvas { c, size in
+                var p = Path()
+                for k in stride(from: -size.height, to: size.width, by: 22) { p.move(to: .init(x: k, y: size.height)); p.addLine(to: .init(x: k + size.height, y: 0)) }
+                c.stroke(p, with: .color(.white), lineWidth: 6)
+            }
+        default:
+            Canvas { c, size in
+                for y in stride(from: 8.0, to: size.height, by: 16) { for x in stride(from: 8.0, to: size.width, by: 16) {
+                    c.fill(Path(ellipseIn: CGRect(x: x - 1.6, y: y - 1.6, width: 3.2, height: 3.2)), with: .color(.white))
+                } }
+            }
+        }
+    }
+
+    private func emblem(_ shape: Int, size: CGFloat, hue: Double) -> some View {
+        let badge: AnyShape = shape == 0 ? AnyShape(Circle()) : shape == 1 ? AnyShape(RoundedRectangle(cornerRadius: size * 0.16).rotation(.degrees(45))) : AnyShape(Hexagon())
+        return ZStack {
+            badge.fill(.white.opacity(0.10))
+            badge.stroke(.white.opacity(0.55), lineWidth: 2)
+            badge.stroke(.white.opacity(0.18), lineWidth: 1).padding(size * 0.09)
+            Text(Self.monogram(name.isEmpty ? id : name))
+                .font(.system(size: size * 0.36, weight: .black, design: .rounded)).foregroundStyle(.white.opacity(0.92))
+                .shadow(color: Color(hue: hue, saturation: 0.8, brightness: 0.3).opacity(0.8), radius: 6)
+        }
+        .frame(width: size * (shape == 1 ? 0.78 : 1), height: size * (shape == 1 ? 0.78 : 1))
+    }
+
+    static func monogram(_ name: String) -> String {
+        let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).filter { !$0.isEmpty }
+        let m = words.prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
+        return m.isEmpty ? "?" : m
+    }
+    static func hash(_ id: String) -> UInt32 {
         var x: UInt32 = 2166136261
         for b in id.utf8 { x = (x ^ UInt32(b)) &* 16777619 }   // FNV-1a: stable across launches (Swift's hashValue is not)
-        return Double(x % 360) / 360
+        return x
+    }
+    static func hue(_ id: String) -> Double { Double(hash(id) % 360) / 360 }
+}
+
+struct Hexagon: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        for i in 0..<6 {
+            let a = Double(i) * .pi / 3 - .pi / 2
+            let pt = CGPoint(x: r.midX + r.width / 2 * cos(a), y: r.midY + r.height / 2 * sin(a))
+            i == 0 ? p.move(to: pt) : p.addLine(to: pt)
+        }
+        p.closeSubpath(); return p
     }
 }
 

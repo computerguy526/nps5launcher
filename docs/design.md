@@ -74,11 +74,20 @@ Last played = newest `scratch/runs/<ID>/release_play_*` folder; save = `scratch/
 
 ## Cover art
 
-Read at run time from the player's own files, never bundled: `<dump>/sce_sys/` and `scratch/game/*/app0/sce_sys/` (the folder play unpacks on
-the first start) for `icon0.png` (square, the box front) and `pic1.png`/`pic0.png` (landscape, the backdrop). Found images are copied into
-`~/Library/Application Support/NPS5 Launcher/art/<ID>/` keyed by source size+mtime, so the library draws without touching the game drive.
-A `.pkg`-only title has no art until its first start (play unpacks it then); a "Choose cover..." button takes any image the player picks.
-Fallback: a generated box: a two-stop gradient whose hue comes from the title ID, soft concentric rings, the game's name set large.
+Read at run time from the player's own files, never bundled, in this order:
+
+1. a cover the player chose ("Choose cover…", or "Cover from last play": a mid-run frame cropped square);
+2. `sce_sys/icon0.png` (square box front) and `pic1.png` / `pic0.png` (landscape key art) of a dump folder or of the folder play unpacked
+   into `scratch/game/*/app0/`;
+3. the package's own plain entries: a PS5 package (`\x7FFIH`, CNT header at the LE u64 at 0x58; PS4 `\x7FCNT` at 0) keeps `icon0.png`,
+   `pic0/pic1/pic2.png` and `param.json` in its outer entry table, unencrypted in every package checked (flag bit 31 and the PNG
+   signature are checked per entry; anything else is skipped). So covers appear before the first start, with a few small reads;
+4. for the backdrop only: a frame of the newest run (`scratch/runs/<ID>/<tag>/frames/`, player runs first), picked mid-run by contrast
+   and exposure so loading screens lose.
+
+Everything is cached in `~/Library/Application Support/NPS5 Launcher/art/<ID>/`, keyed by the source's size and mtime, so the library
+draws without the game drive. Without any art the box is generated from the title ID's hash: two hues, a glow, one of three patterns
+(rings, bands, dots), a monogram badge (circle, diamond or hexagon) and the name. No online lookup (privacy).
 
 ## Colours
 

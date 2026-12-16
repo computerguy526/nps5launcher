@@ -94,7 +94,7 @@ public struct PlayBundle {
         // 2: no name has an ID: a package or dump folder whose own data says it is this title (play asks `nps5 gamesrc`; we read the same fields cheaply)
         for e in entries where !e.hasPrefix("DLC") && Self.firstID(in: e) == nil {
             let u = gamesDir.appendingPathComponent(e)
-            if e.hasSuffix(".pkg") { if Self.pkgTitleID(u) == id { return (u, false) } }
+            if e.hasSuffix(".pkg") { if (PkgArt.titleID(u) ?? Self.pkgTitleID(u)) == id { return (u, false) } }
             else if isDir(u), Self.dumpTitleID(u) == id { return (u, false) }
         }
         // 3: games/dump-location.txt: "<path>" or "<ID> <path>", relative to any mounted volume's root
@@ -111,7 +111,7 @@ public struct PlayBundle {
                     let u = volumes.appendingPathComponent(v).appendingPathComponent(rel)
                     guard fm.fileExists(atPath: u.path) else { continue }
                     // a bare line may name another title's dump: accept it only when nothing says otherwise
-                    let other = (u.pathExtension == "pkg" ? Self.pkgTitleID(u) : Self.dumpTitleID(u)) ?? Self.firstID(in: rel)
+                    let other = (u.pathExtension == "pkg" ? (PkgArt.titleID(u) ?? Self.pkgTitleID(u)) : Self.dumpTitleID(u)) ?? Self.firstID(in: rel)
                     if other == nil || other == id { return (u, true) }
                 }
             }

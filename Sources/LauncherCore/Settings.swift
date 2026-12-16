@@ -76,7 +76,11 @@ public enum LauncherPaths {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(appName)
     }
     public static var settingsFile: URL { support.appendingPathComponent("settings.json") }
-    public static var artCache: URL { support.appendingPathComponent("art") }
+    /// NPS5_LAUNCHER_CACHE moves it (headless previews keep Application Support untouched).
+    public static var artCache: URL {
+        if let c = ProcessInfo.processInfo.environment["NPS5_LAUNCHER_CACHE"], !c.isEmpty { return URL(fileURLWithPath: c) }
+        return support.appendingPathComponent("art")
+    }
     public static var logs: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs").appendingPathComponent(appName)
     }
