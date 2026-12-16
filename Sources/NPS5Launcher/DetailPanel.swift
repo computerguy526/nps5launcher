@@ -97,13 +97,25 @@ struct DetailPanel: View {
             if model.caps.exportSave { action("Export save", "square.and.arrow.up", model.canStart && title.hasSave) { model.start(.exportSave, title.id) } }
             action("Open log", "doc.text.magnifyingglass", true) { model.openLogs(title.id) }
             action("Choose cover…", "photo", true) { chooseCover() }
-            if model.hasFrames(title.id) { action("Cover from last play", "film", true) { model.useFrameCover(title.id) } }
+            if model.hasFrames(title.id) { action("Cover from play", "film", true) { model.useFrameCover(title.id) } }
             if model.override(title.id).cover != nil { action("Game's own cover", "arrow.uturn.backward", true) { model.setOverride(title.id) { $0.cover = nil } } }
         }
     }
     private func action(_ label: String, _ icon: String, _ enabled: Bool, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Label(label, systemImage: icon).frame(maxWidth: .infinity, alignment: .leading) }
-            .buttonStyle(.bordered).controlSize(.regular).disabled(!enabled)
+        // fixed icon column (same width + centre for every symbol) so icons and titles line up across rows and columns
+        Button(action: run) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .regular))
+                    .frame(width: 20, height: 18, alignment: .center)
+                Text(label)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.bordered).controlSize(.regular).disabled(!enabled)
     }
 
     private var location: some View {
