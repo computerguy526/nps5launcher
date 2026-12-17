@@ -46,7 +46,7 @@ public struct LauncherSettings: Codable, Equatable {
     public static let currentSchema = 1
     public static let defaultBundlePath = "~/nativeps5-v2.0"
     /// The top-level keys this build reads and writes; docs/settings.schema.json must list the same (LauncherSettingsTests checks it).
-    public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games", "searchLocations", "searchOff", "showHomebrew"]
+    public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games", "searchLocations", "searchOff", "showHomebrew", "hiddenTitles", "hiddenPaths", "showHidden"]
     public static let knownGameKeys: Set<String> = ["game", "dlc", "cover", "launchMode", "launchDisplay", "launchDisplayName", "launchPercent", "launchAsk"]
     public static let knownBundleKeys: Set<String> = ["path", "label"]
 
@@ -58,10 +58,13 @@ public struct LauncherSettings: Codable, Equatable {
     public var searchLocations: [SearchLocation] = []  // folders the player added to the build / source search
     public var searchOff: [String] = []                // automatic search roots (paths) the player switched off
     public var showHomebrew: Bool = false              // homebrew / test titles (PPSA99xxx, testbed dumps) in the library and scan
+    public var hiddenTitles: [String] = []             // title ids the player hid ("Hide from library")
+    public var hiddenPaths: [String] = []              // folders (path prefixes) the player hid: everything found under them is left out
+    public var showHidden: Bool = false                // show the hidden ones anyway (Settings > "Show hidden games")
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case schema, bundles, selectedBundle, showMissing, games, searchLocations, searchOff, showHomebrew }
+    enum CodingKeys: String, CodingKey { case schema, bundles, selectedBundle, showMissing, games, searchLocations, searchOff, showHomebrew, hiddenTitles, hiddenPaths, showHidden }
     public init(from d: Decoder) throws {   // every field optional: an older or hand-written file still loads
         let c = try d.container(keyedBy: CodingKeys.self)
         schema = (try? c.decodeIfPresent(Int.self, forKey: .schema)) ?? Self.currentSchema
@@ -73,6 +76,9 @@ public struct LauncherSettings: Codable, Equatable {
         searchLocations = (try? c.decodeIfPresent([SearchLocation].self, forKey: .searchLocations)) ?? []
         searchOff = (try? c.decodeIfPresent([String].self, forKey: .searchOff)) ?? []
         showHomebrew = (try? c.decodeIfPresent(Bool.self, forKey: .showHomebrew)) ?? false
+        hiddenTitles = (try? c.decodeIfPresent([String].self, forKey: .hiddenTitles)) ?? []
+        hiddenPaths = (try? c.decodeIfPresent([String].self, forKey: .hiddenPaths)) ?? []
+        showHidden = (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false
     }
 
     public var currentBundle: BundleRef {

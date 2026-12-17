@@ -104,6 +104,7 @@ struct DetailPanel: View {
             action("Choose cover…", "photo", true) { chooseCover() }
             if model.hasFrames(title.id) { action("Cover from play", "film", true) { model.useFrameCover(title.id) } }
             if model.override(title.id).cover != nil { action("Game's own cover", "arrow.uturn.backward", true) { model.setOverride(title.id) { $0.cover = nil } } }
+            action(model.isHidden(title.id) ? "Unhide" : "Hide from library", model.isHidden(title.id) ? "eye" : "eye.slash", true) { model.setHidden(title.id, !model.isHidden(title.id)) }
         }
     }
     private func action(_ label: String, _ icon: String, _ enabled: Bool, _ run: @escaping () -> Void) -> some View {

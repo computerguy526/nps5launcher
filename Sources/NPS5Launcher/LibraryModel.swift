@@ -99,6 +99,16 @@ final class LibraryModel: ObservableObject {
     }
     var selected: Title? { titles.first { $0.id == selection } }
 
+    /// The hide rules in force: empty while "Show hidden games" is on.
+    var hiddenRules: HiddenRules { settings.showHidden ? HiddenRules() : settings.hiddenRules }
+    func isHidden(_ id: String) -> Bool { settings.isHidden(title: id) }
+    /// "Hide from library" / "Unhide": a settings change only, nothing on disk is touched. Unhiding rescans (from the cache) to bring the found items back.
+    func setHidden(_ id: String, _ hidden: Bool) {
+        if hidden { settings.hide(title: id) } else { settings.unhide(title: id) }
+        saveSettings(); refresh(); rescan()
+    }
+    func unhidePath(_ p: String) { settings.unhide(path: p); saveSettings(); refresh(); rescan() }
+
     func saveSettings() {
         guard persist else { return }
         do { try settings.save(to: settingsURL) } catch { Log.write("settings: cannot save: \(error.localizedDescription)") }
@@ -138,9 +148,10 @@ final class LibraryModel: ObservableObject {
     private func apply(_ found: [Title], help: String, busy: pid_t?, arts: [String: ArtSet], ok: Bool, probe: Bool = true) {
         // keep a known shader state across refreshes (the probe is slow); a rebuilt app is probed again
         let old = Dictionary(uniqueKeysWithValues: titles.map { ($0.id, $0) })
-        let found = settings.showHomebrew ? found : found.filter { !HomebrewFilter.isHomebrew(id: $0.id) }
+        var found = settings.showHomebrew ? found : found.filter { !HomebrewFilter.isHomebrew(id: $0.id) }
+        found = hiddenRules.filter(found)
         baseTitles = found.map { var t = $0; if let o = old[t.id], o.built, t.built { t.shaders = o.shaders }; return t }
-        titles = ok ? FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root) : baseTitles
+        titles = ok ? hiddenRules.filter(FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root)) : baseTitles
         caps = PlayCapabilities(helpText: help)
         busyPID = busy
         art = arts
@@ -321,8 +332,8 @@ final class LibraryModel: ObservableObject {
         }
     }
     func applyScan(_ r: ScanResult) {
-        scan = settings.showHomebrew ? r : HomebrewFilter.filter(r); scanning = false; scanProgress = ""
-        titles = bundleOK ? FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root) : baseTitles
+        scan = hiddenRules.filter(settings.showHomebrew ? r : HomebrewFilter.filter(r)); scanning = false; scanProgress = ""
+        titles = bundleOK ? hiddenRules.filter(FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root)) : baseTitles
         if selection == nil || !titles.contains(where: { $0.id == selection }) { selection = visibleTitles.first?.id }
         resolveFoundArt()
         Log.write("scan: \(r.items.count) items in \(String(format: "%.1f", r.seconds)) s (\(r.reused) from cache)")

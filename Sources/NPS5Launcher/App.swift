@@ -7,7 +7,7 @@ import LauncherCore
 //   NPS5Launcher --snapshot OUT.png --bundle DIR [--select ID] [--size 1440x900]   the library view with that bundle, rendered offscreen
 //   NPS5Launcher --snapshot-sheet OUT.png [--single] [--fullscreen]   the Play sheet (display / full screen / window), offscreen
 //   NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   one job through the same code as the buttons, headless
-//   NPS5Launcher --scan [--json] [--root DIR ...] [--no-spotlight] [--budget S] [--cache FILE]   read-only search for bundles, built apps, packs, sources
+//   NPS5Launcher --scan [--json] [--root DIR ...] [--no-spotlight] [--budget S] [--cache FILE] [--homebrew] [--show-hidden]   read-only search for bundles, built apps, packs, sources
 //   nps5launcher --doctor [--json] [--bundle DIR ...]       Check my Mac as text / JSON (exit 0 = ready); --compat prints the compat record
 //   nps5launcher --snapshot-doctor OUT.png [--bundle DIR]   the Check my Mac window, offscreen
 //   NPS5Launcher --list --bundle DIR                       discovery as text (one line per title)
@@ -55,7 +55,8 @@ enum CLI {
             let cacheURL = value("--cache").map { URL(fileURLWithPath: $0) }
             var r = BuildScanner(options: o).scan(roots: list, cache: cacheURL.flatMap(ScanStore.load)?.items ?? [])
             if !a.contains("--homebrew") && !s.showHomebrew { r = HomebrewFilter.filter(r) }
-            if let c = cacheURL { ScanStore.save(r, to: c) }
+            if let c = cacheURL { ScanStore.save(r, to: c) }   // the cache keeps the hidden items (hiding is a view rule); only the output is filtered
+            if !a.contains("--show-hidden") && !s.showHidden { r = s.hiddenRules.filter(r) }
             if a.contains("--json") { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; print(String(decoding: (try? e.encode(r)) ?? Data(), as: UTF8.self)) }
             else { print(ScanReport.text(r)) }
             exit(0)

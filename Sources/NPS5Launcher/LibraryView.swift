@@ -201,6 +201,7 @@ struct TitleMenu: View {
         Button("Export save") { model.start(.exportSave, title.id) }.disabled(!model.canStart || !title.hasSave)
         Divider()
         Button("Open log") { model.openLogs(title.id) }
+        Button(model.isHidden(title.id) ? "Unhide" : "Hide from library") { model.setHidden(title.id, !model.isHidden(title.id)) }
     }
 }
 

@@ -1,7 +1,7 @@
 # nps5launcher (NPS5 Launcher.app)
 
 Version in `VERSION`, made for the nativeps5 base declared in `Sources/LauncherCore/Compat.swift` (shown in About, checked at start). Package for players: `scripts/package.sh` (see docs/release.md).
-"Check my Mac" (toolbar stethoscope, Help menu, first start; headless `nps5launcher --doctor [--json]`) lists what is missing in plain words with a Fix button each. Homebrew / test titles (PPSA99xxx, testbed) are hidden unless Settings > Show homebrew / test titles. Working builds found elsewhere appear as playable entries that run with their own bundle.
+"Check my Mac" (toolbar stethoscope, Help menu, first start; headless `nps5launcher --doctor [--json]`) lists what is missing in plain words with a Fix button each. Homebrew / test titles (PPSA99xxx, testbed) are hidden unless Settings > Show homebrew / test titles. Any game can be hidden (right-click or the detail panel > Hide from library; Settings > Hidden games lists them with Unhide, and Show hidden games brings them back): `hiddenTitles` / `hiddenPaths` in settings.json, honoured by the library, "Found elsewhere" and `--scan` (`--show-hidden` includes them). Working builds found elsewhere appear as playable entries that run with their own bundle.
 
 The bundle builder lives here too: `bundler/` (assemble a bundle from a nativeps5 release, pack/unpack, T5 setup), see [docs/bundler.md](docs/bundler.md); `scripts/test-bundler.sh` runs its tests.
 
@@ -58,7 +58,7 @@ On every start of a game: **the warm-up window opens and closes by itself — th
 
 ## Without a window
 
-    NPS5Launcher --scan [--json] [--root DIR ...] [--no-spotlight] [--budget S] [--cache FILE]   # read-only search, summary per kind and game
+    NPS5Launcher --scan [--json] [--root DIR ...] [--no-spotlight] [--budget S] [--cache FILE] [--show-hidden]   # read-only search, summary per kind and game
     NPS5Launcher --list --bundle DIR                                  # discovery as text
     NPS5Launcher --snapshot out.png --bundle DIR [--select ID] [--size 1440x900]   # the library view, rendered offscreen
     NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   # one job through the buttons' own code, headless; exit code = play's

@@ -10,6 +10,9 @@
                 "items": {"$ref": "#/$defs/bundle"}},
     "selectedBundle": {"description": "The path of the bundle shown; absent or unknown: the first.", "type": "string"},
     "showHomebrew": {"description": "Show homebrew / test titles (PPSA99xxx ids, testbed dumps) in the library and the scan. Default false.", "type": "boolean"},
+    "hiddenTitles": {"description": "Title ids the player hid (\"Hide from library\"). Hidden titles are left out of the library, the scan results and \"Found elsewhere\" unless showHidden is true.", "type": "array", "items": {"type": "string"}},
+    "hiddenPaths": {"description": "Folders (path prefixes, may start with ~) the player hid: anything found at or under them is left out like a hidden title.", "type": "array", "items": {"type": "string"}},
+    "showHidden": {"description": "Show hidden titles and paths anyway (Settings > Show hidden games). Default false.", "type": "boolean"},
     "showMissing": {"description": "Show games whose files are not found (Not installed). Default true.", "type": "boolean"},
     "searchLocations": {"description": "Folders the player added to the search for older builds, packs and game files (Settings > Search locations). The automatic roots (mounted drives, ~/nativeps5*, ~/Applications, /Applications, ~/Downloads, ~/Desktop, /Users/Shared) are not listed.", "type": "array",
                         "items": {"type": "object", "required": ["path"], "properties": {

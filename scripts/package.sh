@@ -20,7 +20,8 @@ cp -R "$APP" "$STAGE/$NAME/"
 sed "s/@VERSION@/$VER/g; s/@BASE@/$BASE/g" "$ROOT/docs/READ-ME-FIRST.txt" > "$STAGE/$NAME/READ ME FIRST.txt"
 [ "$WITH_BUNDLER" = 1 ] && rsync -a --exclude tests --exclude '*.bak*' --exclude '*.new' "$ROOT/bundler/" "$STAGE/$NAME/bundler/"
 ( cd "$STAGE/$NAME" && find . -type f ! -name SHA256SUMS | sort | while read -r f; do shasum -a 256 "$f"; done > SHA256SUMS )
-ZIP="$ROOT/dist/$NAME.zip"; rm -f "$ZIP"
-( cd "$STAGE" && ditto -c -k --keepParent "$NAME" "$ZIP" )
+ZIP="$ROOT/dist/$NAME.zip"; rm -f "$ZIP.new"
+( cd "$STAGE" && ditto -c -k --keepParent "$NAME" "$ZIP.new" )
+mv -f "$ZIP.new" "$ZIP"   # atomic: a reader of dist/ never sees a half-written zip
 rm -rf "$STAGE"
 echo "$ZIP"; ls -l "$ZIP" | awk '{print $5" bytes"}'; shasum -a 256 "$ZIP"

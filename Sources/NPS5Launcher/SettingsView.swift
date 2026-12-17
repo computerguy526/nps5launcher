@@ -43,6 +43,29 @@ struct SettingsView: View {
                 Toggle("Show homebrew / test titles", isOn: Binding(get: { model.settings.showHomebrew }, set: { model.settings.showHomebrew = $0; model.saveSettings(); model.refresh(); model.rescan() }))
             } footer: { Text("Test programs and developer demos (for example ids starting PPSA99, or anything in a testbed folder) are hidden from the library and the search by default.") }
             Section {
+                Toggle("Show hidden games", isOn: Binding(get: { model.settings.showHidden }, set: { model.settings.showHidden = $0; model.saveSettings(); model.refresh(); model.rescan() }))
+                if model.settings.hiddenTitles.isEmpty && model.settings.hiddenPaths.isEmpty {
+                    Text("Nothing hidden. Use \"Hide from library\" on a game (right-click or the detail panel).").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(model.settings.hiddenTitles, id: \.self) { id in
+                    HStack {
+                        Text(model.titles.first { $0.id == id }?.name ?? id)
+                        Text(id).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Unhide") { model.setHidden(id, false) }
+                    }
+                }
+                ForEach(model.settings.hiddenPaths, id: \.self) { p in
+                    HStack {
+                        Text((p as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Unhide") { model.unhidePath(p) }
+                    }
+                }
+            } header: { Text("Hidden games") } footer: {
+                Text("Hidden games are left out of the library, the search results and \"Found elsewhere\". Nothing is deleted; this list is only in your settings file.")
+            }
+            Section {
                 ForEach(model.scanRoots, id: \.path) { r in
                     Toggle(isOn: Binding(get: { r.enabled }, set: { set($0, r) })) {
                         VStack(alignment: .leading, spacing: 1) {
