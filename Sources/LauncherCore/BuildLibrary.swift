@@ -46,7 +46,25 @@ public enum FoundMerge {
             apply(items, to: &t)
             out.append(t)
         }
+        // working builds elsewhere become playable entries that run with their own bundle (nothing is copied)
+        for n in out.indices where !out[n].built && out[n].runBundle == nil {
+            if let items = byID[out[n].id], let (_, owner) = functionalBuild(items) {
+                out[n].runBundle = owner.root.path
+                out[n].hasProfile = true
+            }
+        }
         return out
+    }
+    /// The newest "functional" build among the found apps: its executable, the .<ID>.built marker and an owner bundle that can run it (has ./play and profiles).
+    public static func functionalBuild(_ items: [FoundItem]) -> (FoundItem, PlayBundle)? {
+        let fm = FileManager.default
+        let good = items.filter { i in
+            guard i.kind == .app, i.offline != true, let o = i.ownerBundle, let id = i.titleID else { return false }
+            return fm.isExecutableFile(atPath: i.path + "/Contents/MacOS/nps5-title") && PlayBundle(root: URL(fileURLWithPath: o)).exists
+                && fm.fileExists(atPath: o + "/scratch/apps/.\(id).built")
+        }
+        guard let best = good.max(by: { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }), let o = best.ownerBundle else { return nil }
+        return (best, PlayBundle(root: URL(fileURLWithPath: o)))
     }
     static func apply(_ items: [FoundItem], to t: inout Title) {
         t.found = items.count

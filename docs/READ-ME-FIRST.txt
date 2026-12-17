@@ -1,0 +1,32 @@
+nps5launcher @VERSION@  (made for nativeps5 @BASE@)
+
+A simple game library for nativeps5 on your Mac. Pick a game, press Play.
+
+BEFORE YOU START
+You need: a Mac with an Apple chip (M1 or newer), macOS 14 or newer, about 25 GB of free space, and your OWN copy of the game.
+nativeps5 itself is installed separately (the "Setup nativeps5.command" file on the nativeps5 drive). This launcher does not contain
+nativeps5 or any game.
+
+STEPS
+1. Drag "NPS5 Launcher" into your Applications folder.
+2. The first time only: RIGHT-CLICK (or Control-click) "NPS5 Launcher" and choose Open, then click Open again.
+   (macOS asks because this app is not from the App Store. Double-clicking works from then on.)
+3. The "Check my Mac" window opens by itself. It looks at your Mac and tells you in plain words what is missing.
+   Each line that is not right has a button:
+     - Install...  : Terminal opens and the command is copied. Press Cmd-V, then Return, and follow what appears.
+     - Choose the folder... : point it at your nativeps5 folder (the one that contains a file named "play").
+     - Open the games folder : drag your game file in.
+   Press "Check again" until it says "All good". You can open it any time with the stethoscope button or the Help menu.
+4. Double-click a game cover to play.
+
+WHERE THE GAMES GO
+Your game's .pkg file (or its folder) goes into the "games" folder inside your nativeps5 folder (usually "nativeps5-v2.0" in your home folder).
+Games are only read, never changed. The first start of each game takes 7-10 minutes (the launcher shows progress).
+
+WHEN A GAME STARTS
+A small warm-up window opens and closes by itself. That is normal, not a crash. The game opens right after.
+
+WRONG nativeps5 VERSION?
+The launcher says so at the top of the library if your nativeps5 is older or newer than @BASE@.
+
+Files in this download: NPS5 Launcher.app, compat.json (which nativeps5 version it is made for), SHA256SUMS (checksums of these files).

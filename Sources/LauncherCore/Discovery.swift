@@ -39,10 +39,12 @@ public struct Title: Identifiable, Equatable {
     public var found = 0           // builds / packs / sources found outside this bundle (BuildScan)
     public var foundVolume: String? // the drive the first of them is on (nil: this Mac's disk)
     public var foundOffline = false // ... and that drive is not mounted now
+    public var runBundle: String?  // a working build elsewhere: its own bundle (folder with ./play) runs it
     public var hasProfile = true   // false: the title is known only from what the scan found; this bundle has no profile for it
     public init(id: String, name: String) { self.id = id; self.name = name }
     public var state: TitleState {
         if built { return shaders == .notPrepared ? .needsShaders : .ready }
+        if runBundle != nil { return .ready }
         if gameLocation == nil { return found > 0 ? .foundElsewhere : .notInstalled }
         return .needsFirstStart
     }

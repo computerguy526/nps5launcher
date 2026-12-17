@@ -8,6 +8,8 @@ import LauncherCore
 //   NPS5Launcher --snapshot-sheet OUT.png [--single] [--fullscreen]   the Play sheet (display / full screen / window), offscreen
 //   NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   one job through the same code as the buttons, headless
 //   NPS5Launcher --scan [--json] [--root DIR ...] [--no-spotlight] [--budget S] [--cache FILE]   read-only search for bundles, built apps, packs, sources
+//   nps5launcher --doctor [--json] [--bundle DIR ...]       Check my Mac as text / JSON (exit 0 = ready); --compat prints the compat record
+//   nps5launcher --snapshot-doctor OUT.png [--bundle DIR]   the Check my Mac window, offscreen
 //   NPS5Launcher --list --bundle DIR                       discovery as text (one line per title)
 enum CLI {
     static func run() -> Bool {
@@ -17,6 +19,24 @@ enum CLI {
             NSApplication.shared.setActivationPolicy(.prohibited)
             do { try MainActor.assumeIsolated { try Render.iconset(to: URL(fileURLWithPath: dir)) } }
             catch { fputs("render-icon: \(error)\n", stderr); exit(1) }
+            exit(0)
+        }
+        if a.contains("--compat") { print(Compat.current.json); exit(0) }
+        if a.contains("--doctor") {   // headless "Check my Mac"; --bundle DIR (repeatable) adds candidates; exit 0 = ready, 1 = something to fix
+            let extra = a.indices.filter { a[$0] == "--bundle" && $0 + 1 < a.count }.map { URL(fileURLWithPath: a[$0 + 1]) }
+            let r = Doctor.check(.live(extraBundles: extra))
+            print(a.contains("--json") ? r.json : r.text)
+            exit(r.ready ? 0 : 1)
+        }
+        if let out = value("--snapshot-doctor") {   // the Check my Mac window as the real environment sees it, offscreen
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            let extra = a.indices.filter { a[$0] == "--bundle" && $0 + 1 < a.count }.map { URL(fileURLWithPath: a[$0 + 1]) }
+            MainActor.assumeIsolated {
+                let d = DoctorModel(context: { .live(extraBundles: extra) })
+                d.report = Doctor.check(.live(extraBundles: extra))
+                do { try Render.window(DoctorView(doctor: d, model: nil, onClose: {}), size: CGSize(width: 640, height: 760), to: URL(fileURLWithPath: out)); print("snapshot: \(out)") }
+                catch { fputs("snapshot: \(error)\n", stderr); exit(1) }
+            }
             exit(0)
         }
         if a.contains("--run") {
@@ -33,7 +53,8 @@ enum CLI {
             let list = roots.isEmpty ? ScanRoots.automatic(extra: s.bundles.map { $0.url.path }, user: s.searchLocations.map(\.root), off: Set(s.searchOff))
                                      : roots.map { ScanRoot(path: $0, origin: .user) }
             let cacheURL = value("--cache").map { URL(fileURLWithPath: $0) }
-            let r = BuildScanner(options: o).scan(roots: list, cache: cacheURL.flatMap(ScanStore.load)?.items ?? [])
+            var r = BuildScanner(options: o).scan(roots: list, cache: cacheURL.flatMap(ScanStore.load)?.items ?? [])
+            if !a.contains("--homebrew") && !s.showHomebrew { r = HomebrewFilter.filter(r) }
             if let c = cacheURL { ScanStore.save(r, to: c) }
             if a.contains("--json") { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; print(String(decoding: (try? e.encode(r)) ?? Data(), as: UTF8.self)) }
             else { print(ScanReport.text(r)) }
@@ -79,6 +100,7 @@ enum CLI {
                 if a.contains("--with-scan") {   // a real read-only scan, merged into the view
                     let r = BuildScanner().scan(roots: m.scanRoots)
                     m.applyScan(r)
+                    m.resolveFoundArtNow()
                 }
                 if a.contains("--filter-elsewhere") { m.filter = .elsewhere }
                 if let sel = value("--select") { m.selection = sel }
@@ -131,6 +153,7 @@ struct NPS5LauncherApp: App {
                     delegate.model = model
                     Log.write("launcher started; settings \(LauncherPaths.settingsFile.path)")
                     model.refresh()
+                    if !DoctorSeen.seen { model.showDoctor = true }
                     model.rescan()
                     model.watchVolumes()
                     if pad == nil { pad = Gamepad(model: model) }
@@ -139,6 +162,8 @@ struct NPS5LauncherApp: App {
         .defaultSize(width: 1320, height: 840)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(replacing: .appInfo) { Button("About nps5launcher") { AboutInfo.show() } }
+            CommandGroup(after: .help) { Button("Check my Mac") { model.showDoctor = true } }
             CommandGroup(after: .toolbar) {
                 Button("Refresh Library") { model.refresh() }.keyboardShortcut("r", modifiers: .command)
                 Button("Show Details") { model.showDetail.toggle() }.keyboardShortcut("i", modifiers: .command)

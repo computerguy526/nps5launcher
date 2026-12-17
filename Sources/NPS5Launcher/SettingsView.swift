@@ -40,6 +40,9 @@ struct SettingsView: View {
                 Text("Folders that hold ./play: the one the setup script installs (~/nativeps5-v2.0), another disk, or a bundle copied for another Mac.")
             }
             Section {
+                Toggle("Show homebrew / test titles", isOn: Binding(get: { model.settings.showHomebrew }, set: { model.settings.showHomebrew = $0; model.saveSettings(); model.refresh(); model.rescan() }))
+            } footer: { Text("Test programs and developer demos (for example ids starting PPSA99, or anything in a testbed folder) are hidden from the library and the search by default.") }
+            Section {
                 ForEach(model.scanRoots, id: \.path) { r in
                     Toggle(isOn: Binding(get: { r.enabled }, set: { set($0, r) })) {
                         VStack(alignment: .leading, spacing: 1) {

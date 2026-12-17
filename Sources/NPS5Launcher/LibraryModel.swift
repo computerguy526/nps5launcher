@@ -45,6 +45,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var art: [String: ArtSet] = [:]
     @Published private(set) var caps = PlayCapabilities()
     @Published private(set) var bundleOK = false
+    @Published private(set) var compat: CompatVerdict?        // this bundle against Compat.current (nil: no bundle)
+    @Published var showDoctor = false
     @Published private(set) var busyPID: pid_t?
     @Published private(set) var loading = false
     @Published var selection: String?
@@ -136,12 +138,14 @@ final class LibraryModel: ObservableObject {
     private func apply(_ found: [Title], help: String, busy: pid_t?, arts: [String: ArtSet], ok: Bool, probe: Bool = true) {
         // keep a known shader state across refreshes (the probe is slow); a rebuilt app is probed again
         let old = Dictionary(uniqueKeysWithValues: titles.map { ($0.id, $0) })
+        let found = settings.showHomebrew ? found : found.filter { !HomebrewFilter.isHomebrew(id: $0.id) }
         baseTitles = found.map { var t = $0; if let o = old[t.id], o.built, t.built { t.shaders = o.shaders }; return t }
         titles = ok ? FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root) : baseTitles
         caps = PlayCapabilities(helpText: help)
         busyPID = busy
         art = arts
         bundleOK = ok
+        compat = ok ? Compat.current.check(bundle: bundle.root) : nil
         loading = false
         if selection == nil || !titles.contains(where: { $0.id == selection }) { selection = visibleTitles.first?.id }
         Log.write("bundle \(bundle.root.path): \(ok ? "\(titles.count) titles (\(titles.filter { $0.state != .notInstalled }.count) installed, \(titles.filter(\.built).count) built)" : "no ./play here"); pack \(caps.pack ? "yes" : "no")")
@@ -194,8 +198,15 @@ final class LibraryModel: ObservableObject {
         images[url] = i
         return i
     }
-    func front(_ id: String) -> NSImage? { image(art[id]?.front) }
-    func backdrop(_ id: String) -> NSImage? { image(art[id]?.backdrop) ?? image(art[id]?.front) }
+    /// The art for a title: what discovery resolved, else what the cache already holds (so the first paint has covers before any scan).
+    func artFor(_ id: String) -> ArtSet {
+        let a = art[id] ?? ArtSet()
+        if a.front != nil && a.backdrop != nil { return a }
+        let c = ArtLocator.cachedOnly(id)
+        return ArtSet(front: a.front ?? c.front, backdrop: a.backdrop ?? c.backdrop)
+    }
+    func front(_ id: String) -> NSImage? { image(artFor(id).front) }
+    func backdrop(_ id: String) -> NSImage? { image(artFor(id).backdrop) ?? image(artFor(id).front) }
 
     // MARK: overrides
 
@@ -213,7 +224,7 @@ final class LibraryModel: ObservableObject {
     /// Play with the display question: the saved choice starts at once; none saved, "Ask every time", a missing display or
     /// forceAsk (Option-click, long-press) opens the sheet first. Only .play asks; every other action starts as before.
     func requestPlay(_ id: String, forceAsk: Bool = false) {
-        guard canStart, launchSheet == nil, let t = titles.first(where: { $0.id == id }), t.playable else { NSSound.beep(); return }
+        guard launchSheet == nil, let t = titles.first(where: { $0.id == id }), t.playable, t.runBundle != nil ? (job == nil) : canStart else { NSSound.beep(); return }
         let displays = Displays.current()
         switch LaunchPolicy.resolve(override(id), displays: displays, forceAsk: forceAsk) {
         case .launch(let c): start(.play, id, launch: c)
@@ -233,7 +244,9 @@ final class LibraryModel: ObservableObject {
     func cancelLaunch() { launchSheet = nil }
 
     /// `using`: another bundle's own ./play (an old build's bundle); nil = the bundle shown.
-    func start(_ action: PlayAction, _ id: String, launch: LaunchChoice? = nil, displays: [DisplayInfo]? = nil, using other: PlayBundle? = nil) {
+    func start(_ action: PlayAction, _ id: String, launch: LaunchChoice? = nil, displays: [DisplayInfo]? = nil, using given: PlayBundle? = nil) {
+        // a working build found elsewhere runs with its own bundle's play
+        let other = given ?? titles.first(where: { $0.id == id })?.runBundle.map { PlayBundle(root: URL(fileURLWithPath: $0)) }.flatMap { $0.root == self.bundle.root ? nil : $0 }
         let bundle = other ?? self.bundle
         if other != nil { guard job == nil, bundle.busyPID() == nil, bundle.exists else { NSSound.beep(); return } }
         else { guard canStart else { NSSound.beep(); return } }
@@ -308,12 +321,44 @@ final class LibraryModel: ObservableObject {
         }
     }
     func applyScan(_ r: ScanResult) {
-        scan = r; scanning = false; scanProgress = ""
+        scan = settings.showHomebrew ? r : HomebrewFilter.filter(r); scanning = false; scanProgress = ""
         titles = bundleOK ? FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root) : baseTitles
         if selection == nil || !titles.contains(where: { $0.id == selection }) { selection = visibleTitles.first?.id }
+        resolveFoundArt()
         Log.write("scan: \(r.items.count) items in \(String(format: "%.1f", r.seconds)) s (\(r.reused) from cache)")
     }
     func cancelScan() { cancelFlag.set(true) }
+
+    /// The same, on the calling thread (snapshot mode).
+    func resolveFoundArtNow() {
+        for t in titles where artFor(t.id).front == nil || artFor(t.id).backdrop == nil {
+            let cur = artFor(t.id)
+            let a = ArtLocator.fill(cur, items: scan.items(for: t.id), title: t.id, runBundle: t.runBundle.map { PlayBundle(root: URL(fileURLWithPath: $0)) })
+            if a != cur { art[t.id] = a }
+        }
+        images.removeAll()
+    }
+
+    /// Covers for every entry, whatever source the scan found (dump, .pkg, a built app), filled in the background and cached.
+    func resolveFoundArt() {
+        let need = titles.filter { artFor($0.id).front == nil || artFor($0.id).backdrop == nil }.map { t in
+            (t.id, artFor(t.id), scan.items(for: t.id), t.runBundle.map { PlayBundle(root: URL(fileURLWithPath: $0)) })
+        }
+        guard !need.isEmpty else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            var got: [String: ArtSet] = [:]
+            for (id, cur, items, rb) in need {
+                let a = ArtLocator.fill(cur, items: items, title: id, runBundle: rb)
+                if a != cur { got[id] = a }
+            }
+            let result = got
+            await MainActor.run {
+                guard let self, !result.isEmpty else { return }
+                for (k, v) in result { self.art[k] = v }
+                self.images.removeAll()
+            }
+        }
+    }
 
     /// A drive that mounts may hold builds: scan again shortly after (the volume needs a moment to be readable).
     func watchVolumes() {

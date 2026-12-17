@@ -1,4 +1,7 @@
-# NPS5 Launcher
+# nps5launcher (NPS5 Launcher.app)
+
+Version in `VERSION`, made for the nativeps5 base declared in `Sources/LauncherCore/Compat.swift` (shown in About, checked at start). Package for players: `scripts/package.sh` (see docs/release.md).
+"Check my Mac" (toolbar stethoscope, Help menu, first start; headless `nps5launcher --doctor [--json]`) lists what is missing in plain words with a Fix button each. Homebrew / test titles (PPSA99xxx, testbed) are hidden unless Settings > Show homebrew / test titles. Working builds found elsewhere appear as playable entries that run with their own bundle.
 
 A native macOS (SwiftUI, macOS 14+) game library for a nativeps5 bundle: big-box covers, double-click to play. It is the front end of the
 bundle's `./play` and runs it as a black box (options in, exit code and log out). Design and what it takes from nxnative: [docs/design.md](docs/design.md).

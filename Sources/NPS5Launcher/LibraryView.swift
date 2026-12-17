@@ -5,10 +5,12 @@ import LauncherCore
 struct LibraryView: View {
     @ObservedObject var model: LibraryModel
     @FocusState private var gridFocused: Bool
+    @StateObject private var doctor = DoctorModel(context: { DoctorContext.live(extraBundles: LauncherSettings.load(from: LauncherPaths.settingsFile).bundles.map(\.url)) })
 
     var body: some View {
         VStack(spacing: 0) {
                 TopBar(model: model)
+                if let v = model.compat, !v.ok { CompatBanner(model: model, verdict: v) }
                 HStack(spacing: 0) {
                     if model.bundleOK { grid } else { NoBundle(model: model) }
                     if model.showDetail, let t = model.selected {
@@ -27,6 +29,9 @@ struct LibraryView: View {
         .animation(.easeOut(duration: 0.25), value: model.showDetail)
         .preferredColorScheme(.dark)
         .frame(minWidth: 980, minHeight: 620)
+        .sheet(isPresented: $model.showDoctor, onDismiss: { DoctorSeen.mark() }) {
+            DoctorView(doctor: doctor, model: model, onClose: { model.showDoctor = false })
+        }
         .sheet(item: Binding(get: { model.launchSheet }, set: { if $0 == nil { model.cancelLaunch() } })) { sheet in
             LaunchSheetView(titleName: sheet.titleName, reason: sheet.reason,
                             draft: Binding(get: { model.launchSheet?.draft ?? sheet.draft }, set: { model.launchSheet?.draft = $0 }),
@@ -82,7 +87,7 @@ struct Backdrop: View {
     var body: some View {
         ZStack {
             if let id = model.selection, let img = model.backdrop(id) {
-                let wide = model.art[id]?.backdrop != nil   // real key art; a square icon only as a faint glow
+                let wide = model.artFor(id).backdrop != nil   // real key art; a square icon only as a faint glow
                 Color.clear.overlay {
                     Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
                         .blur(radius: wide ? 50 : 90).opacity(wide ? 0.38 : 0.22)
@@ -137,6 +142,7 @@ struct TopBar: View {
             Button { model.refresh(); model.rescan() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("Refresh and search for builds again (⌘R)")
             if model.scanning { ProgressView().controlSize(.small).help("Searching for builds: \(model.scanProgress)") }
             Button { model.showDetail.toggle() } label: { Image(systemName: "sidebar.right") }.buttonStyle(.borderless).help("Details (Space)")
+            Button { model.showDoctor = true } label: { Image(systemName: "stethoscope") }.buttonStyle(.borderless).help("Check my Mac: is everything nativeps5 needs here?")
             SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.borderless).help("Settings (⌘,)")
         }
         .font(.system(size: 13))
@@ -147,6 +153,29 @@ struct TopBar: View {
     }
 }
 
+/// A bundle outside the range this launcher declares: said plainly, above the games.
+struct CompatBanner: View {
+    @ObservedObject var model: LibraryModel
+    let verdict: CompatVerdict
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.first)
+            Text(Compat.current.message(verdict)).font(.system(size: 13)).foregroundStyle(Theme.text)
+            Spacer()
+            Button("Check my Mac") { model.showDoctor = true }.controlSize(.small)
+        }
+        .padding(.horizontal, 24).padding(.vertical, 8)
+        .background(Theme.first.opacity(0.15))
+    }
+}
+
+/// First start: the doctor opens by itself once (a marker file remembers it).
+enum DoctorSeen {
+    static var url: URL { LauncherPaths.support.appendingPathComponent("doctor-seen") }
+    static var seen: Bool { FileManager.default.fileExists(atPath: url.path) }
+    static func mark() { try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true); try? "1\n".write(to: url, atomically: true, encoding: .utf8) }
+}
+
 struct NoBundle: View {
     @ObservedObject var model: LibraryModel
     var body: some View {
@@ -155,6 +184,7 @@ struct NoBundle: View {
             Text("No nativeps5 bundle at \(model.bundleRef.displayName)").font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
             Text("The setup script installs it at ~/nativeps5-v2.0. Choose the folder that holds ./play.").foregroundStyle(Theme.text2)
             Button("Choose bundle folder…") { BundlePicker.add(model) }.controlSize(.large).keyboardShortcut(.defaultAction)
+            Button("Check my Mac") { model.showDoctor = true }.controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

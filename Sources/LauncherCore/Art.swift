@@ -46,6 +46,43 @@ public enum ArtLocator {
         return (art, src)
     }
 
+    /// What the cache already holds for a title (no source is touched): the first paint of the library.
+    public static func cachedOnly(_ id: String, cache: URL = LauncherPaths.artCache) -> ArtSet {
+        let dir = cache.appendingPathComponent(id)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        func pick(_ p: String) -> URL? { names.first { $0.hasPrefix(p + ".") && !$0.hasSuffix(".stamp") }.map { dir.appendingPathComponent($0) } }
+        return ArtSet(front: pick("front"), backdrop: pick("backdrop"))
+    }
+
+    /// Fills what `art` lacks from everything the scan found for the title: a dump's sce_sys, a built app's, the .pkg's own entries, and (backdrop) a
+    /// frame of the last run of the bundle that runs it. Cached like all art.
+    public static func fill(_ art: ArtSet, items: [FoundItem], title id: String, runBundle: PlayBundle? = nil, cache: URL = LauncherPaths.artCache) -> ArtSet {
+        var art = art
+        if art.front != nil && art.backdrop != nil { return art }
+        let online = items.filter { $0.offline != true }
+        var dirs: [URL] = []
+        for i in online {
+            switch i.kind {
+            case .source where i.sourceForm == "dump": dirs.append(i.url)
+            case .app: dirs += ["", "Contents", "Contents/Resources", "Contents/Resources/app0"].map { $0.isEmpty ? i.url : i.url.appendingPathComponent($0) }
+            default: break
+            }
+        }
+        let c = cached(find(in: dirs), title: id, cache: cache)
+        if art.front == nil { art.front = c.front }
+        if art.backdrop == nil { art.backdrop = c.backdrop }
+        if art.front == nil || art.backdrop == nil {
+            for i in online where i.kind == .source && i.sourceForm != "dump" {
+                let p = PkgArt.extractArt(i.url, to: cache.appendingPathComponent(id).appendingPathComponent("pkg"))
+                if art.front == nil, let f = p.front { art.front = copy(f, to: cache.appendingPathComponent(id), name: "front") ?? f }
+                if art.backdrop == nil, let b = p.backdrop { art.backdrop = copy(b, to: cache.appendingPathComponent(id), name: "backdrop") ?? b }
+                if art.front != nil && art.backdrop != nil { break }
+            }
+        }
+        if art.backdrop == nil, let rb = runBundle, let f = FrameArt.backdrop(bundle: rb, title: id, dir: cache.appendingPathComponent(id)) { art.backdrop = f }
+        return art
+    }
+
     /// Copies the found art into cache/<ID>/ (front.<ext>, backdrop.<ext>) when the source changed, returns the cached set.
     /// A previously cached set is returned when the source is gone (a drive unplugged).
     public static func cached(_ found: ArtSet, title: String, cover: URL? = nil, cache: URL = LauncherPaths.artCache) -> ArtSet {

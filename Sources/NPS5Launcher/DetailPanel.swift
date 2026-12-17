@@ -48,7 +48,7 @@ struct DetailPanel: View {
         .frame(height: 170).frame(maxWidth: .infinity).clipped()
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(alignment: .bottomLeading) {
-            if model.front(title.id) != nil, model.art[title.id]?.backdrop != nil {   // the small box only beside real key art
+            if model.front(title.id) != nil, model.artFor(title.id).backdrop != nil {   // the small box only beside real key art
                 CoverArt(model: model, title: title).frame(width: 74, height: 74)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))

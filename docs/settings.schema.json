@@ -9,6 +9,7 @@
     "bundles": {"description": "nativeps5 bundles (folders with ./play), in the order shown. Default: [{\"path\": \"~/nativeps5-v2.0\"}].", "type": "array", "minItems": 1,
                 "items": {"$ref": "#/$defs/bundle"}},
     "selectedBundle": {"description": "The path of the bundle shown; absent or unknown: the first.", "type": "string"},
+    "showHomebrew": {"description": "Show homebrew / test titles (PPSA99xxx ids, testbed dumps) in the library and the scan. Default false.", "type": "boolean"},
     "showMissing": {"description": "Show games whose files are not found (Not installed). Default true.", "type": "boolean"},
     "searchLocations": {"description": "Folders the player added to the search for older builds, packs and game files (Settings > Search locations). The automatic roots (mounted drives, ~/nativeps5*, ~/Applications, /Applications, ~/Downloads, ~/Desktop, /Users/Shared) are not listed.", "type": "array",
                         "items": {"type": "object", "required": ["path"], "properties": {
