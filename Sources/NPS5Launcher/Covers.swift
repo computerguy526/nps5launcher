@@ -142,7 +142,7 @@ struct CoverTile: View {
                 if let j = running {
                     Chip(text: j.parser.phase.label, color: Theme.color(j.parser.phase), pulsing: true)
                 } else {
-                    Chip(text: title.state.label, color: Theme.color(title.state))
+                    Chip(text: title.chipLabel, color: Theme.color(title.state))
                 }
             }
             .padding(12)
@@ -152,7 +152,7 @@ struct CoverTile: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Theme.accent : Theme.line, lineWidth: selected ? 3 : 1))
         .shadow(color: selected ? Theme.accent.opacity(0.45) : .black.opacity(0.5), radius: selected ? 14 : (hover ? 24 : 10), y: hover ? 10 : 5)
-        .opacity(title.state == .notInstalled ? 0.62 : 1)
+        .opacity(!title.playable ? 0.7 : 1)
         .scaleEffect(reduceMotion ? 1 : (hover || selected ? 1.04 : 1))
         .animation(Theme.hover, value: hover)
         .animation(Theme.hover, value: selected)

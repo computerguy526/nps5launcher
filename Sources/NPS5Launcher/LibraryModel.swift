@@ -30,7 +30,13 @@ struct LaunchSheet: Identifiable {
     var draft: LaunchDraft
 }
 
-enum LibraryFilter: String, CaseIterable { case all = "All", installed = "Installed" }
+enum LibraryFilter: String, CaseIterable { case all = "All", installed = "Installed", elsewhere = "Found elsewhere" }
+
+final class CancelFlag: @unchecked Sendable {
+    private let l = NSLock(); private var v = false
+    func set(_ x: Bool) { l.lock(); v = x; l.unlock() }
+    func get() -> Bool { l.lock(); defer { l.unlock() }; return v }
+}
 
 @MainActor
 final class LibraryModel: ObservableObject {
@@ -48,6 +54,10 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var job: Job?
     @Published var result: JobResult?
     @Published var launchSheet: LaunchSheet?
+    @Published private(set) var scan = ScanResult()
+    @Published private(set) var scanning = false
+    @Published private(set) var scanProgress = ""
+    @Published var notice: String?          // a one-line answer to an action in the Builds & sources section
     @Published var tick = Date()           // drives elapsed-time labels
     var columns = 4                        // set by the grid from its width (keyboard / pad move by real rows)
 
@@ -56,10 +66,16 @@ final class LibraryModel: ObservableObject {
     private var images: [URL: NSImage] = [:]
     private var timer: Timer?
     private var probing = Set<String>()
+    private let cancelFlag = CancelFlag()
+    private var mountObservers: [NSObjectProtocol] = []
+    private var baseTitles: [Title] = []
+    private let scanCacheURL: URL
     let volumes: URL
 
-    init(settingsURL: URL = LauncherPaths.settingsFile, persist: Bool = true, volumes: URL = URL(fileURLWithPath: "/Volumes")) {
+    init(settingsURL: URL = LauncherPaths.settingsFile, persist: Bool = true, volumes: URL = URL(fileURLWithPath: "/Volumes"), scanCache: URL = LauncherPaths.scanCache) {
         self.settingsURL = settingsURL
+        self.scanCacheURL = scanCache
+        if let r = ScanStore.load(scanCache) { scan = r }
         self.persist = persist
         self.volumes = volumes
         settings = LauncherSettings.load(from: settingsURL)
@@ -70,11 +86,13 @@ final class LibraryModel: ObservableObject {
 
     var visibleTitles: [Title] {
         var t = titles
-        if filter == .installed || !settings.showMissing { t = t.filter { $0.state != .notInstalled } }
+        if filter == .installed { t = t.filter { $0.playable } }
+        else if filter == .elsewhere { t = t.filter { $0.found > 0 } }
+        else if !settings.showMissing { t = t.filter { $0.state != .notInstalled } }
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         if !q.isEmpty { t = t.filter { $0.name.lowercased().contains(q) || $0.id.lowercased().contains(q) } }
         // ready first, then first start, then not installed; by name inside a group
-        let rank: [TitleState: Int] = [.ready: 0, .needsShaders: 1, .needsFirstStart: 2, .notInstalled: 3]
+        let rank: [TitleState: Int] = [.ready: 0, .needsShaders: 1, .needsFirstStart: 2, .foundElsewhere: 3, .notInstalled: 4]
         return t.sorted { (rank[$0.state]!, $0.name.lowercased()) < (rank[$1.state]!, $1.name.lowercased()) }
     }
     var selected: Title? { titles.first { $0.id == selection } }
@@ -118,7 +136,8 @@ final class LibraryModel: ObservableObject {
     private func apply(_ found: [Title], help: String, busy: pid_t?, arts: [String: ArtSet], ok: Bool, probe: Bool = true) {
         // keep a known shader state across refreshes (the probe is slow); a rebuilt app is probed again
         let old = Dictionary(uniqueKeysWithValues: titles.map { ($0.id, $0) })
-        titles = found.map { var t = $0; if let o = old[t.id], o.built, t.built { t.shaders = o.shaders }; return t }
+        baseTitles = found.map { var t = $0; if let o = old[t.id], o.built, t.built { t.shaders = o.shaders }; return t }
+        titles = ok ? FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root) : baseTitles
         caps = PlayCapabilities(helpText: help)
         busyPID = busy
         art = arts
@@ -194,7 +213,7 @@ final class LibraryModel: ObservableObject {
     /// Play with the display question: the saved choice starts at once; none saved, "Ask every time", a missing display or
     /// forceAsk (Option-click, long-press) opens the sheet first. Only .play asks; every other action starts as before.
     func requestPlay(_ id: String, forceAsk: Bool = false) {
-        guard canStart, launchSheet == nil, let t = titles.first(where: { $0.id == id }), t.state != .notInstalled else { NSSound.beep(); return }
+        guard canStart, launchSheet == nil, let t = titles.first(where: { $0.id == id }), t.playable else { NSSound.beep(); return }
         let displays = Displays.current()
         switch LaunchPolicy.resolve(override(id), displays: displays, forceAsk: forceAsk) {
         case .launch(let c): start(.play, id, launch: c)
@@ -213,11 +232,16 @@ final class LibraryModel: ObservableObject {
     }
     func cancelLaunch() { launchSheet = nil }
 
-    func start(_ action: PlayAction, _ id: String, launch: LaunchChoice? = nil, displays: [DisplayInfo]? = nil) {
-        guard canStart, let t = titles.first(where: { $0.id == id }) ?? (action != .play ? Title(id: id, name: id) : nil) else { NSSound.beep(); return }
+    /// `using`: another bundle's own ./play (an old build's bundle); nil = the bundle shown.
+    func start(_ action: PlayAction, _ id: String, launch: LaunchChoice? = nil, displays: [DisplayInfo]? = nil, using other: PlayBundle? = nil) {
+        let bundle = other ?? self.bundle
+        if other != nil { guard job == nil, bundle.busyPID() == nil, bundle.exists else { NSSound.beep(); return } }
+        else { guard canStart else { NSSound.beep(); return } }
+        guard let t = titles.first(where: { $0.id == id }) ?? (action != .play || other != nil ? Title(id: id, name: id) : nil) else { NSSound.beep(); return }
         let ds = displays ?? (action == .play ? Displays.current() : [])
-        let choice = action == .play ? (launch ?? LaunchPolicy.effective(override(id), displays: ds)) : nil
-        let args = CommandBuilder.arguments(bundle: bundle, title: id, action: action, override: override(id), launch: choice, displays: ds)
+        let ov = other == nil ? override(id) : settings.override(bundle: BundleRef(path: bundle.root.path), title: id)
+        let choice = action == .play ? (launch ?? LaunchPolicy.effective(ov, displays: ds)) : nil
+        let args = CommandBuilder.arguments(bundle: bundle, title: id, action: action, override: ov, launch: choice, displays: ds)
         let logName: String
         if case .unpack = action { logName = "unpack" } else { logName = id }
         let log = LauncherPaths.logs.appendingPathComponent("\(logName).log")
@@ -264,6 +288,72 @@ final class LibraryModel: ObservableObject {
         let out = LauncherPaths.artCache.appendingPathComponent(id).appendingPathComponent("frame-cover-\(Int(Date().timeIntervalSince1970)).png")
         guard FrameArt.write(f, crop: .square, to: out) else { NSSound.beep(); return }
         setOverride(id) { $0.cover = out.path }
+    }
+
+    // MARK: builds and sources (the scan)
+
+    var scanRoots: [ScanRoot] {
+        ScanRoots.automatic(volumes: volumes, extra: settings.bundles.map { $0.url.path }, user: settings.searchLocations.map(\.root), off: Set(settings.searchOff))
+    }
+
+    /// Background scan: Spotlight, then the bounded walk of every enabled root. Cached results show at once; the rescan only re-reads what changed.
+    func rescan(full: Bool = false) {
+        guard !scanning else { return }
+        scanning = true; cancelFlag.set(false); scanProgress = "Starting"
+        let roots = scanRoots, cache = full ? [] : scan.items, url = scanCacheURL, persistCache = persist, flag = cancelFlag
+        Task.detached(priority: .utility) { [weak self] in
+            let r = BuildScanner().scan(roots: roots, cache: cache, progress: { p in Task { @MainActor in self?.scanProgress = p } }, isCancelled: { flag.get() })
+            if persistCache { ScanStore.save(r, to: url) }
+            await MainActor.run { self?.applyScan(r) }
+        }
+    }
+    func applyScan(_ r: ScanResult) {
+        scan = r; scanning = false; scanProgress = ""
+        titles = bundleOK ? FoundMerge.merge(baseTitles, scan: scan, bundle: bundle.root) : baseTitles
+        if selection == nil || !titles.contains(where: { $0.id == selection }) { selection = visibleTitles.first?.id }
+        Log.write("scan: \(r.items.count) items in \(String(format: "%.1f", r.seconds)) s (\(r.reused) from cache)")
+    }
+    func cancelScan() { cancelFlag.set(true) }
+
+    /// A drive that mounts may hold builds: scan again shortly after (the volume needs a moment to be readable).
+    func watchVolumes() {
+        guard mountObservers.isEmpty else { return }
+        let nc = NSWorkspace.shared.notificationCenter
+        mountObservers = [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification].map { name in
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.rescan() }
+            }
+        }
+    }
+
+    func items(for id: String) -> [FoundItem] { scan.items(for: id).sorted { ($0.kind.rawValue, $0.path) < ($1.kind.rawValue, $1.path) } }
+    func isCurrentBundle(_ i: FoundItem) -> Bool { !FoundMerge.isElsewhere(i, bundle: bundle.root) }
+
+    func useSource(_ i: FoundItem, for id: String) {
+        guard bundleOK, selected?.hasProfile == true else { notice = "This bundle has no profile for \(id): use the bundle that has one."; return }
+        setOverride(id) { $0.game = (i.path as NSString).abbreviatingWithTildeInPath }
+        notice = "Using \((i.path as NSString).abbreviatingWithTildeInPath) as the game for \(id)."
+    }
+    func installPack(_ i: FoundItem) {
+        guard canStart, caps.unpack else { NSSound.beep(); return }
+        start(.unpack(i.url), "unpack")
+    }
+    func playWith(_ bundleItem: FoundItem, _ id: String) { start(.play, id, using: PlayBundle(root: bundleItem.url)) }
+    func addBundle(_ i: FoundItem) {
+        let path = (i.path as NSString).abbreviatingWithTildeInPath
+        if !settings.bundles.contains(where: { $0.path == path }) { settings.bundles.append(BundleRef(path: path)) }
+        settings.selectedBundle = path; saveSettings(); selection = nil; refresh()
+    }
+    /// The explicit copy: size and free space are shown first (the view asks); runs off the main thread.
+    func copyIntoBundle(_ i: FoundItem, check: CopyPlan.Check) {
+        notice = "Copying \(ScanReport.size(check.size))…"
+        let src = i.url
+        Task.detached(priority: .utility) {
+            let msg: String
+            do { try CopyPlan.perform(check, source: src); msg = "Copied into the bundle's games/ folder." }
+            catch { msg = "Not copied: \(error.localizedDescription)" }
+            await MainActor.run { self.notice = msg; self.refresh() }
+        }
     }
 
     // MARK: navigation

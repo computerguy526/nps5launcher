@@ -12,6 +12,17 @@ public struct BundleRef: Codable, Equatable, Hashable, Identifiable {
     public var displayName: String { label?.isEmpty == false ? label! : (path as NSString).abbreviatingWithTildeInPath }
 }
 
+/// A folder the player added to "Search locations" (Settings); the automatic ones (mounted drives, ~/Downloads ...) are only switched off by path.
+public struct SearchLocation: Codable, Equatable, Hashable, Identifiable {
+    public var path: String
+    public var enabled: Bool?      // absent = on
+    public var label: String?
+    public var id: String { path }
+    public init(path: String, enabled: Bool? = nil, label: String? = nil) { self.path = path; self.enabled = enabled; self.label = label }
+    public var isOn: Bool { enabled ?? true }
+    public var root: ScanRoot { ScanRoot(path: path, origin: .user, enabled: isOn, label: label) }
+}
+
 public struct GameOverride: Codable, Equatable {
     public var game: String?    // --game PATH (a .pkg or a dump folder)
     public var dlc: String?     // "off" -> --no-dlc; an absolute folder -> --dlc FOLDER; nil -> play's default (the DLC folder beside the game)
@@ -35,7 +46,7 @@ public struct LauncherSettings: Codable, Equatable {
     public static let currentSchema = 1
     public static let defaultBundlePath = "~/nativeps5-v2.0"
     /// The top-level keys this build reads and writes; docs/settings.schema.json must list the same (LauncherSettingsTests checks it).
-    public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games"]
+    public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games", "searchLocations", "searchOff"]
     public static let knownGameKeys: Set<String> = ["game", "dlc", "cover", "launchMode", "launchDisplay", "launchDisplayName", "launchPercent", "launchAsk"]
     public static let knownBundleKeys: Set<String> = ["path", "label"]
 
@@ -44,10 +55,12 @@ public struct LauncherSettings: Codable, Equatable {
     public var selectedBundle: String? = nil
     public var showMissing: Bool = true
     public var games: [String: GameOverride] = [:]   // key "<bundle path>|<title id>" or "<title id>" (every bundle)
+    public var searchLocations: [SearchLocation] = []  // folders the player added to the build / source search
+    public var searchOff: [String] = []                // automatic search roots (paths) the player switched off
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case schema, bundles, selectedBundle, showMissing, games }
+    enum CodingKeys: String, CodingKey { case schema, bundles, selectedBundle, showMissing, games, searchLocations, searchOff }
     public init(from d: Decoder) throws {   // every field optional: an older or hand-written file still loads
         let c = try d.container(keyedBy: CodingKeys.self)
         schema = (try? c.decodeIfPresent(Int.self, forKey: .schema)) ?? Self.currentSchema
@@ -56,6 +69,8 @@ public struct LauncherSettings: Codable, Equatable {
         selectedBundle = try? c.decodeIfPresent(String.self, forKey: .selectedBundle)
         showMissing = (try? c.decodeIfPresent(Bool.self, forKey: .showMissing)) ?? true
         games = (try? c.decodeIfPresent([String: GameOverride].self, forKey: .games)) ?? [:]
+        searchLocations = (try? c.decodeIfPresent([SearchLocation].self, forKey: .searchLocations)) ?? []
+        searchOff = (try? c.decodeIfPresent([String].self, forKey: .searchOff)) ?? []
     }
 
     public var currentBundle: BundleRef {
@@ -91,6 +106,11 @@ public enum LauncherPaths {
     public static var artCache: URL {
         if let c = ProcessInfo.processInfo.environment["NPS5_LAUNCHER_CACHE"], !c.isEmpty { return URL(fileURLWithPath: c) }
         return support.appendingPathComponent("art")
+    }
+    /// The scan results (JSON). NPS5_LAUNCHER_SCAN_CACHE moves it.
+    public static var scanCache: URL {
+        if let c = ProcessInfo.processInfo.environment["NPS5_LAUNCHER_SCAN_CACHE"], !c.isEmpty { return URL(fileURLWithPath: c) }
+        return support.appendingPathComponent("scan-cache.json")
     }
     public static var logs: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs").appendingPathComponent(appName)

@@ -16,6 +16,13 @@ bundle's `./play` and runs it as a black box (options in, exit code and log out)
 - Settings: `~/Library/Application Support/NPS5 Launcher/settings.json` ([schema](docs/settings.schema.json)): several bundles, filters,
   per-game overrides.
 
+- Finds older builds: Spotlight first, then a bounded read-only scan (4 levels, time budget per root) of every mounted drive, `~/nativeps5*`,
+  Applications, Downloads, Desktop, `/Users/Shared` and folders added in Settings > Search locations. Bundles, built apps (v2.0 or older
+  stack), packs, `.pkg` / dump sources and older release folders are cached in `scan-cache.json`, rescanned incrementally and again when a
+  drive mounts. Each game's "Builds & sources" lists them (Show in Finder, Use source, Copy to bundle with a free-space check, Install pack,
+  Play with the app's own bundle). Games found only elsewhere show as "Found on <drive>"; filter All / Installed / Found elsewhere.
+  Nothing found is ever changed or deleted; an old app without its bundle shows "needs its bundle" and has no Play.
+
 ## Build
 
 Needs Xcode (or its Command Line Tools with Swift 5.10+).
@@ -46,6 +53,7 @@ On every start of a game: **the warm-up window opens and closes by itself — th
 
 ## Without a window
 
+    NPS5Launcher --scan [--json] [--root DIR ...] [--no-spotlight] [--budget S] [--cache FILE]   # read-only search, summary per kind and game
     NPS5Launcher --list --bundle DIR                                  # discovery as text
     NPS5Launcher --snapshot out.png --bundle DIR [--select ID] [--size 1440x900]   # the library view, rendered offscreen
     NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   # one job through the buttons' own code, headless; exit code = play's

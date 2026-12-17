@@ -25,6 +25,7 @@ enum Theme {
     static func color(_ s: TitleState) -> Color {
         switch s {
         case .notInstalled: return missing
+        case .foundElsewhere: return accent
         case .needsFirstStart: return first
         case .needsShaders: return shaders
         case .ready: return ready

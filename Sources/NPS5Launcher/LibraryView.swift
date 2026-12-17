@@ -113,6 +113,12 @@ struct TopBar: View {
                         if b == model.bundleRef { Label(b.displayName, systemImage: "checkmark") } else { Text(b.displayName) }
                     }
                 }
+                let others = model.scan.items(.bundle).filter { b in !model.settings.bundles.contains { $0.url.path == b.path } && b.offline != true }
+                if !others.isEmpty {
+                    Divider()
+                    Text("Found on this Mac and your drives")
+                    ForEach(others) { b in Button("\(b.version ?? (b.path as NSString).lastPathComponent)  ·  \(b.place)") { model.addBundle(b) } }
+                }
                 Divider()
                 Button("Add a bundle…") { BundlePicker.add(model) }
                 if model.caps.unpack { Button("Install a pack…") { BundlePicker.unpack(model) } }
@@ -126,9 +132,10 @@ struct TopBar: View {
             Picker("", selection: $model.filter) {
                 ForEach(LibraryFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 170)
+            .pickerStyle(.segmented).labelsHidden().frame(width: 290)
             TextField("Search", text: $model.search).textFieldStyle(.roundedBorder).frame(width: 180)
-            Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("Refresh (⌘R)")
+            Button { model.refresh(); model.rescan() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless).help("Refresh and search for builds again (⌘R)")
+            if model.scanning { ProgressView().controlSize(.small).help("Searching for builds: \(model.scanProgress)") }
             Button { model.showDetail.toggle() } label: { Image(systemName: "sidebar.right") }.buttonStyle(.borderless).help("Details (Space)")
             SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.borderless).help("Settings (⌘,)")
         }
@@ -157,9 +164,9 @@ struct TitleMenu: View {
     @ObservedObject var model: LibraryModel
     let title: Title
     var body: some View {
-        Button("Play") { model.requestPlay(title.id) }.disabled(!model.canStart || title.state == .notInstalled)
-        Button("Build only") { model.start(.buildOnly, title.id) }.disabled(!model.canStart || title.state == .notInstalled)
-        Button("Prepare shaders") { model.start(.prepareOnly, title.id) }.disabled(!model.canStart || title.state == .notInstalled)
+        Button("Play") { model.requestPlay(title.id) }.disabled(!model.canStart || !title.playable)
+        Button("Build only") { model.start(.buildOnly, title.id) }.disabled(!model.canStart || !title.playable)
+        Button("Prepare shaders") { model.start(.prepareOnly, title.id) }.disabled(!model.canStart || !title.playable)
         if model.caps.pack { Button("Pack for another Mac") { model.start(.pack, title.id) }.disabled(!model.canStart || !title.built) }
         Button("Export save") { model.start(.exportSave, title.id) }.disabled(!model.canStart || !title.hasSave)
         Divider()

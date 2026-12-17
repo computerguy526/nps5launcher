@@ -7,6 +7,7 @@ import LauncherCore
 //   NPS5Launcher --snapshot OUT.png --bundle DIR [--select ID] [--size 1440x900]   the library view with that bundle, rendered offscreen
 //   NPS5Launcher --snapshot-sheet OUT.png [--single] [--fullscreen]   the Play sheet (display / full screen / window), offscreen
 //   NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   one job through the same code as the buttons, headless
+//   NPS5Launcher --scan [--json] [--root DIR ...] [--no-spotlight] [--budget S] [--cache FILE]   read-only search for bundles, built apps, packs, sources
 //   NPS5Launcher --list --bundle DIR                       discovery as text (one line per title)
 enum CLI {
     static func run() -> Bool {
@@ -23,6 +24,20 @@ enum CLI {
             NSApplication.shared.setActivationPolicy(.prohibited)
             let code = MainActor.assumeIsolated { HeadlessRun.run(req) }
             exit(code)
+        }
+        if a.contains("--scan") {   // read-only discovery of bundles / apps / packs / sources on this Mac and its drives
+            let roots = a.indices.filter { a[$0] == "--root" && $0 + 1 < a.count }.map { a[$0 + 1] }
+            var o = ScanOptions(); if a.contains("--no-spotlight") { o.useSpotlight = false }
+            if let b = value("--budget"), let d = Double(b) { o.rootBudget = d }
+            let s = LauncherSettings.load(from: LauncherPaths.settingsFile)
+            let list = roots.isEmpty ? ScanRoots.automatic(extra: s.bundles.map { $0.url.path }, user: s.searchLocations.map(\.root), off: Set(s.searchOff))
+                                     : roots.map { ScanRoot(path: $0, origin: .user) }
+            let cacheURL = value("--cache").map { URL(fileURLWithPath: $0) }
+            let r = BuildScanner(options: o).scan(roots: list, cache: cacheURL.flatMap(ScanStore.load)?.items ?? [])
+            if let c = cacheURL { ScanStore.save(r, to: c) }
+            if a.contains("--json") { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; print(String(decoding: (try? e.encode(r)) ?? Data(), as: UTF8.self)) }
+            else { print(ScanReport.text(r)) }
+            exit(0)
         }
         if a.contains("--list"), let b = value("--bundle") {
             let bundle = PlayBundle(root: URL(fileURLWithPath: b))
@@ -59,8 +74,13 @@ enum CLI {
                 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("nps5-launcher-snapshot-settings.json")
                 var s = LauncherSettings(); s.bundles = [BundleRef(path: b)]
                 try? s.save(to: tmp)
-                let m = LibraryModel(settingsURL: tmp, persist: false)
+                let m = LibraryModel(settingsURL: tmp, persist: false, scanCache: tmp.deletingLastPathComponent().appendingPathComponent("nps5-snapshot-scan-none.json"))
                 m.refreshNow()
+                if a.contains("--with-scan") {   // a real read-only scan, merged into the view
+                    let r = BuildScanner().scan(roots: m.scanRoots)
+                    m.applyScan(r)
+                }
+                if a.contains("--filter-elsewhere") { m.filter = .elsewhere }
                 if let sel = value("--select") { m.selection = sel }
                 let dims = (value("--size") ?? "1440x900").split(separator: "x").compactMap { Double($0) }
                 let size = CGSize(width: dims.first ?? 1440, height: dims.count > 1 ? dims[1] : 900)
@@ -111,6 +131,8 @@ struct NPS5LauncherApp: App {
                     delegate.model = model
                     Log.write("launcher started; settings \(LauncherPaths.settingsFile.path)")
                     model.refresh()
+                    model.rescan()
+                    model.watchVolumes()
                     if pad == nil { pad = Gamepad(model: model) }
                 }
         }

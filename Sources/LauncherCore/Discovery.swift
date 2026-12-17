@@ -9,10 +9,11 @@
 import Foundation
 
 public enum TitleState: String, Equatable {
-    case notInstalled, needsFirstStart, needsShaders, ready
+    case notInstalled, foundElsewhere, needsFirstStart, needsShaders, ready
     public var label: String {
         switch self {
         case .notInstalled: return "Not installed"
+        case .foundElsewhere: return "Found elsewhere"
         case .needsFirstStart: return "Needs first start"
         case .needsShaders: return "Needs shaders"
         case .ready: return "Ready"
@@ -35,11 +36,23 @@ public struct Title: Identifiable, Equatable {
     public var bundleSave = false
     public var lastPlayed: Date?
     public var appDirs: [URL] = [] // app0 folders that may hold sce_sys art
+    public var found = 0           // builds / packs / sources found outside this bundle (BuildScan)
+    public var foundVolume: String? // the drive the first of them is on (nil: this Mac's disk)
+    public var foundOffline = false // ... and that drive is not mounted now
+    public var hasProfile = true   // false: the title is known only from what the scan found; this bundle has no profile for it
     public init(id: String, name: String) { self.id = id; self.name = name }
     public var state: TitleState {
         if built { return shaders == .notPrepared ? .needsShaders : .ready }
-        return gameLocation == nil ? .notInstalled : .needsFirstStart
+        if gameLocation == nil { return found > 0 ? .foundElsewhere : .notInstalled }
+        return .needsFirstStart
     }
+    /// What the chip says: "Found on ExampleDrive" instead of the generic state.
+    public var chipLabel: String {
+        guard state == .foundElsewhere else { return state.label }
+        return "Found on " + (foundVolume ?? "this Mac") + (foundOffline ? " (offline)" : "")
+    }
+    /// A game this bundle can start: a profile here, and a game (or a built app) here.
+    public var playable: Bool { hasProfile && state != .notInstalled && state != .foundElsewhere }
 }
 
 public struct PlayBundle {

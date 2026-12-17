@@ -19,13 +19,14 @@ struct DetailPanel: View {
                     HStack(spacing: 8) {
                         Text(title.id).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Theme.text2)
                         if let j = model.job, running { Chip(text: j.parser.phase.label, color: Theme.color(j.parser.phase), pulsing: true) }
-                        else { Chip(text: title.state.label, color: Theme.color(title.state)) }
+                        else { Chip(text: title.chipLabel, color: Theme.color(title.state)) }
                     }
                     facts
                 }
                 playButton
                 actions
                 Divider().overlay(Theme.line)
+                BuildsSection(model: model, title: title)
                 DisplaySection(model: model, title: title)
                 location
                 if model.caps.dlc { dlc }
@@ -63,6 +64,7 @@ struct DetailPanel: View {
             switch title.state {
             case .needsFirstStart: fact("hourglass", "The first start translates the game on this Mac: 15-40 minutes, then shaders 10-20 minutes.")
             case .needsShaders: fact("cpu", "Built. The shader cache is prepared at the next start (10-20 minutes).")
+            case .foundElsewhere: fact("externaldrive.badge.checkmark", "Not in this bundle, but found on \(title.foundVolume ?? "this Mac"): see Builds & sources below to use it or install it.")
             case .notInstalled: fact("questionmark.folder", "No game found. Put its .pkg or dump folder into the bundle's games/ folder, or choose it below.")
             case .ready: EmptyView()
             }
@@ -86,13 +88,13 @@ struct DetailPanel: View {
             }
             .buttonStyle(BigButtonStyle(color: Theme.accent))
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in longPressed = true })
-            .disabled(!model.canStart || title.state == .notInstalled)
+            .disabled(!model.canStart || !title.playable)
             .help(model.busyPID.map { "Another ./play is running (pid \($0))" } ?? "Play (Return, or A / Cross on a controller). Option-click or hold to choose the display again.")
         }
     }
 
     private var actions: some View {
-        let can = model.canStart && title.state != .notInstalled
+        let can = model.canStart && title.playable
         return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
             action("Build only", "hammer", can) { model.start(.buildOnly, title.id) }
             action("Prepare shaders", "cpu", can) { model.start(.prepareOnly, title.id) }

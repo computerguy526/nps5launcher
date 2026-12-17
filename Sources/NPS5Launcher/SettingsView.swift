@@ -39,6 +39,26 @@ struct SettingsView: View {
             } header: { Text("Bundles") } footer: {
                 Text("Folders that hold ./play: the one the setup script installs (~/nativeps5-v2.0), another disk, or a bundle copied for another Mac.")
             }
+            Section {
+                ForEach(model.scanRoots, id: \.path) { r in
+                    Toggle(isOn: Binding(get: { r.enabled }, set: { set($0, r) })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(r.label ?? (r.path as NSString).abbreviatingWithTildeInPath)
+                            Text(r.origin == .user ? "added by you" : r.origin == .bundle ? "a bundle in your list" : "automatic").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                HStack {
+                    Button("Add folder…") { addLocation() }
+                    Button("Remove added") { removeUserLocations() }.disabled(model.settings.searchLocations.isEmpty)
+                    Spacer()
+                    if model.scanning { ProgressView().controlSize(.small); Text(model.scanProgress).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    Button("Rescan") { model.rescan() }.disabled(model.scanning)
+                    Button("Full rescan") { model.rescan(full: true) }.disabled(model.scanning).help("Ignore the cache and read everything again")
+                }
+            } header: { Text("Search locations") } footer: {
+                Text("Where the launcher looks for older builds, packs and game files: Spotlight first, then these folders (4 levels deep). Every mounted drive is searched when it connects. Nothing found is changed or deleted.")
+            }
             Section("Library") {
                 Toggle("Show games that are not installed", isOn: Binding(get: { model.settings.showMissing }, set: { model.settings.showMissing = $0; model.saveSettings() }))
             }
@@ -53,8 +73,26 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 520)
+        .frame(width: 600, height: 680)
     }
+
+    private func set(_ on: Bool, _ r: ScanRoot) {
+        if r.origin == .user {
+            if let i = model.settings.searchLocations.firstIndex(where: { $0.path == r.path }) { model.settings.searchLocations[i].enabled = on ? nil : false }
+        } else {
+            model.settings.searchOff.removeAll { $0 == r.path }
+            if !on { model.settings.searchOff.append(r.path) }
+        }
+        model.saveSettings(); model.rescan()
+    }
+    private func addLocation() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = true; p.prompt = "Search This Folder"
+        guard p.runModal() == .OK else { return }
+        for u in p.urls where !model.settings.searchLocations.contains(where: { $0.path == u.path }) { model.settings.searchLocations.append(SearchLocation(path: u.path)) }
+        model.saveSettings(); model.rescan()
+    }
+    private func removeUserLocations() { model.settings.searchLocations = []; model.saveSettings(); model.rescan() }
 
     private func label(_ b: BundleRef) -> Binding<String> {
         Binding(get: { b.label ?? "" }, set: { v in
