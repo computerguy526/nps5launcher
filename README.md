@@ -64,3 +64,7 @@ On every start of a game: **the warm-up window opens and closes by itself — th
     NPS5Launcher --run ID [--action build|prepare|play|pack|export] [--bundle DIR] [--stop-after S]   # one job through the buttons' own code, headless; exit code = play's
     NPS5Launcher --render-icon DIR                                    # the iconset PNGs
     scripts/make_fixture.sh DIR [NPS5Launcher]                        # a synthetic bundle (invented names) to look at
+
+## License
+
+GPL-2.0, the same licence as nativeps5 (see LICENSE). The bundler copies scripts from nativeps5. No game content is included.
