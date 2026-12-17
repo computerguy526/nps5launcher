@@ -1,0 +1,65 @@
+--- a/tools/m1_native_build.sh
++++ b/tools/m1_native_build.sh
+@@ -26,14 +26,16 @@
+   || { echo "!! FATAL: 3rdparty submodules not initialised: git submodule update --init --depth 1 3rdparty/minimp3 3rdparty/libatrac9"; exit 4; }
+ cd "$D" || exit 2
+ [ -f build.ninja ] || { echo "no build.ninja in $D"; exit 2; }
+-CFLAGS=$(sed -n 's/^cflags = //p' build.ninja | head -1)
+-LDFLAGS=$(sed -n 's/^ldflags = //p' build.ninja | head -1)
++# the ninja values are shell-quoted words (ninjaShellArgs: a path with a blank is in single quotes) with "$" doubled for ninja:
++# they are undoubled here and split by the shell's own rules (eval into arrays below), never at blanks.
++CFLAGS=$(sed -n 's/^cflags = //p' build.ninja | head -1 | sed 's/\$\$/$/g')
++LDFLAGS=$(sed -n 's/^ldflags = //p' build.ninja | head -1 | sed 's/\$\$/$/g')
+ LDFLAGS="$LDFLAGS -lc++ ${NPS5_LDEXTRA:-}"
+ # NPS5_KEEP_SYMS=1: keep local symbols (drop -Wl,-x) so the performance trace and crash reports can name shims and runtime functions.
+ [ -n "${NPS5_KEEP_SYMS:-}" ] && LDFLAGS="${LDFLAGS//-Wl,-x/}"
+-THIRD="-I$REPO/3rdparty/minimp3 -I$REPO/3rdparty/libatrac9/C/src"
++THIRD="-I$REPO/3rdparty/minimp3 -I$REPO/3rdparty/libatrac9/C/src"     # (the cache key only; cc_one passes them as two words)
+ GKEY=$( { echo "$CFLAGS $THIRD"; find . ! -name '._*' \( -name '*.h' -o -name '*.hpp' \) | sort | xargs shasum; } | shasum | cut -c1-16)
+-export CFLAGS THIRD CACHE GKEY
++export CFLAGS THIRD CACHE GKEY REPO
+ # Incremental relink: an object that exists, is newer than its source and was built under the same
+ # flags + headers (GKEY, recorded in .nps5_gkey) is kept. The translator rewrites a generated source
+ # only when its text changed (code_NNN_reg.c, dispatch.c, ...), so a relink compiles what changed.
+@@ -56,15 +58,20 @@
+                if [ -f "$CACHE/$k.o" ]; then cp "$CACHE/$k.o" "$obj"; return 0; fi ;;
+     *) k="" ;;
+   esac
++  local cf=(); eval "cf=($CFLAGS)"
+   # shellcheck disable=SC2086
+-  if $cc $CFLAGS $THIRD $xf -c "$src" -o "$obj" 2> "$obj.err"; then
++  if $cc "${cf[@]}" "-I$REPO/3rdparty/minimp3" "-I$REPO/3rdparty/libatrac9/C/src" $xf -c "$src" -o "$obj" 2> "$obj.err"; then
+     [ -n "$k" ] && cp "$obj" "$CACHE/$k.o"; rm -f "$obj.err"
+   else echo "SKIP $src"; rm -f "$obj"; fi
+ }
+ export -f cc_one
+ list_sources \
+   | xargs -P "${NPS5_JOBS:-${M1_JOBS:-${NPS5_BUILD_J:-$(sysctl -n hw.ncpu)}}}" -I{} bash -c 'cc_one "$@"' _ {} > compile.skipped
+-echo "skipped $(wc -l < compile.skipped | tr -d ' ') source file(s) (see $D/compile.skipped)"
++nskip=$(wc -l < compile.skipped | tr -d ' '); nsrc=$(list_sources | wc -l | tr -d ' ')
++echo "skipped $nskip source file(s) (see $D/compile.skipped)"
++if [ "$nsrc" -gt 0 ] && [ $(( nskip * 2 )) -gt "$nsrc" ]; then      # most of them: the compiler or its flags are broken, not a few bring-up files
++  first=$(sed -n '1s/^SKIP //p' compile.skipped); echo "!! FATAL: $nskip of $nsrc sources failed to compile; first: $first:"; head -5 "${first%.*}.o.err" 2>/dev/null | sed 's/^/!!   /'; exit 5
++fi
+ rm -f nps5_stubs.o nps5_stubs.c
+ # libatrac9 (ATRAC9 decoder) from the submodule: one object per source, cached by content.
+ LIB9=()
+@@ -77,14 +84,14 @@
+   LIB9+=("$o")
+ done
+ # tier1_cache/ holds run-time fragments (and work directories of interrupted compiles): not part of the image.
+-OBJS="$(find . -path ./tier1_cache -prune -o ! -name '._*' -name '*.o' -print | sort) ${LIB9[*]}"
+-# shellcheck disable=SC2086
+-clang -target arm64-apple-darwin $LDFLAGS $OBJS -o "$OUT" 2> link.err; rc=$?
++OBJS=(); while IFS= read -r o; do OBJS+=("$o"); done < <(find . -path ./tier1_cache -prune -o ! -name '._*' -name '*.o' -print | sort)
++OBJS+=("${LIB9[@]}"); LDF=(); eval "LDF=($LDFLAGS)"
++clang -target arm64-apple-darwin "${LDF[@]}" "${OBJS[@]}" -o "$OUT" 2> link.err; rc=$?
+ if [ $rc -ne 0 ]; then
+   grep '^  "_' link.err | sort -u | sed -E 's/^  "_([^"]+)".*/\1/' \
+     | awk '/^g_/{print "long long " $1 "[64];"; next} {print "long long " $1 "(void){return 0;}"}' > nps5_stubs.c
+   clang -target arm64-apple-darwin -O1 -c nps5_stubs.c -o nps5_stubs.o \
+-    && clang -target arm64-apple-darwin $LDFLAGS $OBJS nps5_stubs.o -o "$OUT" 2> link2.err; rc=$?
++    && clang -target arm64-apple-darwin "${LDF[@]}" "${OBJS[@]}" nps5_stubs.o -o "$OUT" 2> link2.err; rc=$?
+   names=$(sed -E 's/^long long ([A-Za-z0-9_]+).*/\1/' nps5_stubs.c | sort -u)
+   echo "!! STUBBED $(echo "$names" | grep -c .) unresolved symbol(s) with zero-returning stubs; relink rc=$rc"
+   echo "$names" | sed 's/^/!!   stub: /'

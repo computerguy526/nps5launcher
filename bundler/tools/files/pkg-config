@@ -1,0 +1,48 @@
+#!/bin/bash
+# pkg-config shim of the nps5 bundle: answers only for the bundled FFmpeg (libavformat libavcodec libavutil libswscale libswresample).
+# Anything else (freetype2 included: the translator uses ps5recomp/3rdparty/freetype by itself) is "not found" (exit 1).
+# The translator splits the answer at blanks, so a bundle path with a space would break the flags: then the answer names a
+# blank-free link to the bundled FFmpeg (in a per-user folder) instead.
+H="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; FF="$H/deps/ffmpeg"
+C=0; L=0; ONLYI=0; ONLYL=0; VER=0; EX=0; mods=()
+while [ $# -gt 0 ]; do case "$1" in
+  --cflags) C=1;; --cflags-only-I) C=1; ONLYI=1;; --cflags-only-other) C=1; ONLYI=2;;
+  --libs) L=1;; --libs-only-L) L=1; ONLYL=1;; --libs-only-l) L=1; ONLYL=2;; --libs-only-other) L=1; ONLYL=3;;
+  --modversion) VER=1;; --exists) EX=1;; --version) echo 0.29.2; exit 0;;
+  --atleast-version=*|--exact-version=*|--max-version=*|--static|--print-errors|--short-errors|--silence-errors|--errors-to-stdout) ;;
+  --*) ;;
+  ">="|"<="|"="|">"|"<"|"!=") shift;;          # a version constraint: the bundled version is the one there is
+  *) mods+=("$1");; esac; shift; done
+[ ${#mods[@]} -gt 0 ] || { echo "pkg-config (nps5 shim): no module named" >&2; exit 1; }
+for m in "${mods[@]}"; do case "$m" in libavformat|libavcodec|libavutil|libswscale|libswresample) ;;
+  *) echo "Package $m was not found (nps5 bundle shim: only the bundled FFmpeg)" >&2; exit 1;; esac; done
+[ -f "$FF/include/libavcodec/avcodec.h" ] || { echo "pkg-config (nps5 shim): bundled FFmpeg missing ($FF)" >&2; exit 1; }
+if [ $VER = 1 ]; then for m in "${mods[@]}"; do
+  f="$FF/include/$m/version_major.h"; maj=$(sed -n "s/^#define LIB[A-Z]*_VERSION_MAJOR *\([0-9]*\).*/\1/p" "$f" 2>/dev/null | head -1)
+  f2="$FF/include/$m/version.h"; min=$(sed -n "s/^#define LIB[A-Z]*_VERSION_MINOR *\([0-9]*\).*/\1/p" "$f2" 2>/dev/null | head -1)
+  mic=$(sed -n "s/^#define LIB[A-Z]*_VERSION_MICRO *\([0-9]*\).*/\1/p" "$f2" 2>/dev/null | head -1); echo "${maj:-0}.${min:-0}.${mic:-0}"; done; fi
+[ $EX = 1 ] && [ $C = 0 ] && [ $L = 0 ] && exit 0
+blankfree(){ case "$1" in *[[:space:]]*) return 1;; esac; return 0; }
+ffdir(){
+  blankfree "$FF" && { printf '%s' "$FF"; return 0; }
+  local key base d
+  key=$(printf '%s' "$FF" | cksum | awk '{print $1}')
+  for base in "${TMPDIR:-}" "$HOME/Library/Caches" "/tmp"; do
+    [ -n "$base" ] && blankfree "$base" && [ -d "$base" ] || continue
+    d="${base%/}/nps5-ffmpeg-$(id -u)"
+    mkdir -p -m 700 "$d" 2>/dev/null; [ -d "$d" ] && [ -O "$d" ] && [ ! -L "$d" ] || continue
+    ln -sfn "$FF" "$d/$key" 2>/dev/null && [ "$(cd "$d/$key" 2>/dev/null && pwd -P)" = "$(cd "$FF" && pwd -P)" ] && { printf '%s' "$d/$key"; return 0; }
+  done
+  return 1
+}
+if [ $C = 1 ] || [ $L = 1 ]; then
+  F=$(ffdir) || { echo "pkg-config (nps5 shim): no blank-free path for $FF" >&2; exit 1; }
+  out=()
+  if [ $C = 1 ] && [ $ONLYI != 2 ]; then out+=("-I$F/include"); fi
+  if [ $L = 1 ]; then
+    [ $ONLYL = 0 -o $ONLYL = 1 ] && out+=("-L$F/lib")
+    if [ $ONLYL = 0 -o $ONLYL = 2 ]; then for m in "${mods[@]}"; do out+=("-l${m#lib}"); done; fi
+  fi
+  echo "${out[*]+"${out[*]}"}"
+fi
+exit 0

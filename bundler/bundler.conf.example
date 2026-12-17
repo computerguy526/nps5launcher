@@ -1,0 +1,21 @@
+# bundler.conf: inputs of bundler/tools/assemble.sh and t5pack.sh (a shell fragment). Copy it OUTSIDE the repository, fill it in, then:
+#   bundler/tools/assemble.sh --config /path/to/bundler.conf
+# Environment variables of the same name win over this file. Nothing here is a default: every path is yours.
+
+# nativeps5 toolkit: a git checkout and the release commit to archive
+NPS5_SRC=/path/to/nativeps5-checkout
+NPS5_REV=<commit of the nativeps5 release>
+# translator (ps5recomp): a git checkout sitting exactly on its pin, no local change
+RECOMP_SRC=/path/to/ps5recomp-checkout
+RECOMP_REV=<recomp pin>
+# prebuilt release artifacts (fetched from the release, never committed here)
+LIBS=/path/to/libs                      # keel_gpu.dylib kyty_gpu_psm.dylib PROVENANCE.txt anyps5/{libSceAgc.prx,libSceAgcDriver.prx,libkernel.prx,libc.prx,libnps5_gpu.dylib,PROVENANCE.txt}
+FW_DIR=/path/to/Frameworks              # the shared dylibs the app needs (ffmpeg set ...), from a built app's Contents/Frameworks
+KK_DIR=/path/to/kosmickrisp/install-arm64
+RECOMP_3RDPARTY=/path/to/3rdparty       # holds libatrac9/ minimp3/ spirv-cross/
+PKGFSD_BIN=/path/to/nps5-pkgfsd
+# output (default ./nps5-bundle in the current directory)
+#BUNDLE=/path/to/out/nps5-bundle
+# names that must not appear anywhere in the bundle (egrep) and the rules that blank them in binaries (see tools/scrub.py)
+#PRIVACY_RE='your-user-name|your-company'
+#SCRUB_PAIRS=/path/to/scrub-pairs.tsv

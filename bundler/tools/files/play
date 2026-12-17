@@ -1,0 +1,364 @@
+#!/bin/bash
+# play: the single entry point of the nps5 v2.0 RC bundle.   ./play GAME [--game PATH] [--save NAME] [--dry-run] [--build-only] [--prepare-only] [-- extra nps5 run args]
+#   GAME = ASTRO, PLAYROOM, SPARTA, RAYMAN, SHINOBI, SAROS, CRONOS or a title id (PPSA21567 ...). ./play --list shows them.
+#   ./play GAME --uecvar FILE      Unreal titles (SAROS, Cronos): use this console-variable list instead of the one ./play makes from your own game
+#   ./play GAME --dlc FOLDER | --no-dlc   add-ons (DLC): by default the DLC folder beside the game (games/DLC); --dlc names another folder, --no-dlc builds without
+#   ./play --saves                 which titles carry the USER's save (only a "+saves" bundle does)
+#   ./play GAME --use-bundle-save  replace the save of this Mac with the bundle's (the Mac's own is backed up first, never deleted)
+#   ./play --export-save GAME      zip this Mac's save of GAME into out/ (to bring new progress back to the laptop)
+#   ./play --pack GAME|ALL [--to DIR]   after GAME is built here: one zip per game (default out/packs/) with the translated app + the unpacked game folder
+#                                  (everything but the .pkg and the shader caches); another Mac then skips the translation:  ./play --unpack FILE.zip [--force]
+#                                  PRIVATE: it holds your game's content (never publish or put it in a repo)
+# First start: translates your game on this Mac (15-40 min, depending on the Mac), prepares the shader cache, then plays. Later starts go straight to the game.
+# Self-locating: nothing here names a path outside this folder. Only Apple's Command Line Tools (xcode-select --install) are needed from outside.
+# Exit codes: 0 ok | 2 usage | 3 this Mac cannot run it (Intel, Rosetta, Command Line Tools, quarantine, folder damaged) | 4 no game found
+#             5 not enough free disk | 6 another ./play is running | 7 translation failed (or the Unreal list of SAROS/Cronos) | 8 shader preparation failed | 130 stopped (Ctrl+C)
+#             anything else: the game run's own exit code (86 = memory guard; see README-M5.md)
+set -u
+ORIG_PWD="$PWD"
+HERE="$(cd "$(dirname "$0")" && pwd -P)" || { echo "play: cannot find my own folder" >&2; exit 3; }
+cd "$HERE" || exit 3
+export NPS5_ROOT="$HERE" PATH="$HERE/bin:$HERE/ps5recomp/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_INSERT_LIBRARIES
+say(){ printf '%s\n' "$*"; }
+fail(){ local rc=$1; shift; say "play: $*" >&2; exit "$rc"; }
+# the games this bundle knows = the profiles in nativeps5/games/<id>/game.tsv (row "name"); short words for the common ones
+title_name(){ sed -n 's/^name	//p' "nativeps5/games/$1/game.tsv" 2>/dev/null | head -1; }
+EXPORT=0; USEB=0; DLC=""; UECVAR=""; MODE=play; PACKTO=""; FORCE=0; UNPACKSRC=""
+WORD="${1:-}"
+case "$WORD" in -h|--help) sed -n 2,16p "$0" | cut -c3-; exit 0;; "") sed -n 2,16p "$0" | cut -c3-; exit 2;;
+  --list) for g in nativeps5/games/PPSA*/game.tsv; do i=$(basename "$(dirname "$g")"); n=$(title_name "$i"); [ -n "$n" ] && printf '%s  %s\n' "$i" "$n"; done; exit 0;;
+  --saves) n=0; for s in saves/PPSA*/SOURCE.txt; do [ -f "$s" ] || continue; i=$(basename "$(dirname "$s")"); n=$((n+1))
+      printf '%s  %s  save of %s  (%s)\n' "$i" "$(title_name "$i")" "$(sed -n 's/^last written: //p' "$s")" "$(sed -n 's/^tree sha256: /sha /p' "$s")"; done
+    [ $n = 0 ] && say "this bundle carries no saves (only a +saves bundle does; your own start from a new game)"; exit 0;;
+  --pack) MODE=pack; shift; WORD="${1:-}"; [ -n "$WORD" ] || { say "play: --pack needs a game or ALL (./play --pack SPARTA)" >&2; exit 2; };;
+  --unpack) MODE=unpack; shift; UNPACKSRC="${1:-}"; [ -n "$UNPACKSRC" ] || { say "play: --unpack needs the pack zip (./play --unpack out/packs/nps5-pack-PPSA28997.zip)" >&2; exit 2; }; WORD="";;
+  --export-save) EXPORT=1; shift; WORD="${1:-}"; [ -n "$WORD" ] || { say "play: --export-save needs a game (./play --export-save ASTRO)" >&2; exit 2; };; esac
+case "$(printf '%s' "$WORD" | tr '[:lower:]' '[:upper:]')" in
+  ALL) [ "$MODE" = pack ] || fail 2 "unknown game 'ALL' (only ./play --pack ALL takes it)"; T=ALL;;
+  "") [ "$MODE" = unpack ] || fail 2 "no game given"; T=UNPACK;;
+  ASTRO|ASTROBOT) T=PPSA21567;; PLAYROOM) T=PPSA01325;; SPARTA) T=PPSA28997;; RAYMAN) T=PPSA34056;; SHINOBI) T=PPSA19461;; SAROS) T=PPSA07631;; CRONOS) T=PPSA24096;;
+  PPSA[0-9][0-9][0-9][0-9][0-9]) T=$(printf '%s' "$WORD" | tr '[:lower:]' '[:upper:]');;
+  *) fail 2 "unknown game '$WORD' (./play --list shows the games this bundle knows)";; esac
+shift; case "$T" in ALL|UNPACK) APPNAME="$T";; *) APPNAME=$(title_name "$T"); [ -n "$APPNAME" ] || fail 2 "this bundle has no profile for $T (./play --list shows the games it knows)";; esac
+GAME="${NPS5_GAME:-}"; SAVE=""; DRY=0; BUILDONLY=0; PREPONLY=0; EXTRA=()
+need(){ [ $# -ge 2 ] && [ -n "$2" ] || fail 2 "$1 needs a value"; }
+while [ $# -gt 0 ]; do case "$1" in
+  --game) need "$@"; GAME="$2"; shift 2;; --save) need "$@"; SAVE="$2"; shift 2;; --dry-run) DRY=1; shift;; --build-only) BUILDONLY=1; shift;;
+  --prepare-only) PREPONLY=1; shift;; --use-bundle-save) USEB=1; shift;; --dlc) need "$@"; DLC="$2"; shift 2;; --uecvar) need "$@"; UECVAR="$2"; shift 2;; --to) need "$@"; PACKTO="$2"; shift 2;; --force) FORCE=1; shift;; --no-dlc) DLC=off; shift;; --) shift; EXTRA=("$@"); break;; *) fail 2 "unknown option $1 (./play --help)";; esac; done
+# A stranger's environment must not steer the toolkit: only the bundle's own nps5.conf does (PLAY_KEEP_ENV=1 keeps NPS5_*/KYTY_* for debugging)
+if [ "${PLAY_KEEP_ENV:-0}" != 1 ]; then
+  for v in $(compgen -e); do case "$v" in NPS5_RUN_REASON|NPS5_ROOT) ;; NPS5_*|KYTY_*|KK_*|MESA_*|MVK_*|VK_*|SDL_*) unset "$v";; esac; done
+fi
+
+# ---- --export-save: zip this Mac's save of the title into out/ (copy; the save itself is not touched) ------------------------------
+if [ $EXPORT = 1 ]; then
+  src="$HERE/scratch/userdata/$T/${SAVE:-user}"; [ -d "$src" ] || fail 2 "no save of $APPNAME on this Mac yet ($src): play it first"
+  mkdir -p out && z="out/$T-save-$(date +%Y%m%d-%H%M%S).zip" && ditto -c -k --keepParent "$src" "$z" || fail 5 "cannot write the zip into $HERE/out"
+  say "exported: $HERE/$z   (on the laptop: unpack into the title's userdata folder as <name>.bak-MASTER-<date>-m5)"; exit 0
+fi
+
+# ---- this Mac -------------------------------------------------------------------------------------------------------------
+if [ "$(uname -m)" != arm64 ]; then
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    fail 3 "this Terminal runs under Rosetta (Intel mode). Quit it, Finder > Applications > Utilities > Terminal > Get Info > untick 'Open using Rosetta', then start ./play again."
+  fi
+  fail 3 "this bundle is for Apple silicon Macs (M1 or later); this Mac has an Intel processor."
+fi
+case "$HERE" in *'"'*|*'$'*|*'`'*|*'\'*) fail 3 "the folder path contains a quote, \$, \` or \\ ($HERE): move the nps5-v20rc folder to a plain place, e.g. your home folder";; esac
+# Apple's Command Line Tools: the one thing the bundle cannot carry (Apple's licence). Checked without starting the installer dialog.
+clt="$(xcode-select -p 2>/dev/null)"
+if [ -z "$clt" ] || [ ! -d "$clt" ] || ! xcrun --find clang >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+  fail 3 "Apple's Command Line Tools are missing or incomplete. Run:  xcode-select --install   (about 5 minutes), then start ./play again."
+fi
+# the folder must be intact: unpacked with ditto / a double-click on an APFS or Mac OS Extended disk (not on an exFAT/FAT drive, not by other unzip tools)
+fst="$(mount | awk -v m="$(df -P "$HERE" 2>/dev/null | awk 'NR==2{for(i=6;i<=NF;i++) printf "%s%s", $i, (i<NF?" ":"")}')" 'index($0, " on " m " (") {sub(/.* \(/, ""); sub(/[,)].*/, ""); print; exit}')"
+case "$fst" in exfat|msdos|ntfs|smbfs|webdav) fail 3 "this folder is on a $fst drive, which cannot hold its symlinks and permissions. Copy the zip to the Mac's internal disk and unpack it there (double-click or: ditto -x -k nps5-v20rc.zip ~/)";; esac
+[ -L deps/ffmpeg/lib/libavcodec.dylib ] && [ -x ps5recomp/bin/nps5 ] && [ -x bin/ninja ] && [ -f nativeps5/scripts/nps5-env.sh ] || \
+  fail 3 "this folder is incomplete or lost its symlinks/permissions (unpacked with another tool?). Unpack the zip again with a double-click or: ditto -x -k nps5-v20rc.zip ~/"
+if xattr -p com.apple.quarantine play >/dev/null 2>&1 || xattr -p com.apple.quarantine ps5recomp/bin/nps5 >/dev/null 2>&1; then
+  fail 3 "macOS has marked this downloaded folder as quarantined, so it would block the bundled tools. Run once:  xattr -dr com.apple.quarantine \"$HERE\"   then start ./play again."
+fi
+ram_gb=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 17179869184) / 1073741824 ))
+[ "$ram_gb" -lt 24 ] && say "play: note: this Mac has $ram_gb GB of memory; $APPNAME is tested on 24 GB and more. On 16 GB it may stop with exit code 86 (memory guard) in big levels."
+
+# ---- one stable path for this bundle ---------------------------------------------------------------------------------------------
+# A translated app has the path of the bundle it was made in inside its code (the tier-1 helper, the game folder). So that a built game can
+# be carried to another Mac or folder (./play --pack / --unpack), ./play always works through ONE path: a link /Users/Shared/nps5-bundle that
+# points at this folder (made here, no admin password; moved to this folder when another bundle on this Mac held it and is not running).
+# Not possible (another user's link, read-only): it works from the real path as before, and --pack says so. PLAY_ROOT_LINK=off|<path> (tests).
+ROOTLINK="${PLAY_ROOT_LINK:-/Users/Shared/nps5-bundle}"; ROOT_STABLE=0
+if [ "$ROOTLINK" != off ]; then
+  cur="$(readlink "$ROOTLINK" 2>/dev/null || true)"
+  if [ "$cur" = "$HERE" ]; then ROOT_STABLE=1
+  elif [ -z "$cur" ] && [ ! -e "$ROOTLINK" ]; then ln -s "$HERE" "$ROOTLINK" 2>/dev/null && ROOT_STABLE=1
+  elif [ -n "$cur" ]; then
+    oo="$(cat "$cur/scratch/.play.lock/owner" 2>/dev/null)"; op="${oo%% *}"
+    if [ -n "$op" ] && [ "$op" -eq "$op" ] 2>/dev/null && [ "$oo" = "$op $(ps -o lstart= -p "$op" 2>/dev/null)" ]; then say "play: note: another bundle ($cur) is running from the stable path; this one runs from its own folder (it cannot be packed now)." >&2
+    else ln -sfn "$HERE" "$ROOTLINK" 2>/dev/null && ROOT_STABLE=1; fi
+  fi
+  [ "$ROOT_STABLE" = 1 ] && [ "$(cd "$ROOTLINK" 2>/dev/null && pwd -P)" = "$HERE" ] || ROOT_STABLE=0
+  if [ $ROOT_STABLE = 1 ]; then HERE="$ROOTLINK"; cd "$HERE" || exit 3; export NPS5_ROOT="$HERE" PATH="$HERE/bin:$HERE/ps5recomp/bin:/usr/bin:/bin:/usr/sbin:/sbin"; fi
+fi
+
+# ---- one ./play at a time (a second one would rebuild the same app under the first) -------------------------------------------
+mkdir -p scratch || fail 5 "cannot write into $HERE (read-only disk?)"
+LOCK="$HERE/scratch/.play.lock"
+# owner = "pid start-time", published atomically (rename) after the mkdir; a pid alone may belong to another process by now
+me="$$ $(ps -o lstart= -p $$ 2>/dev/null)"
+owner_alive(){ local o p; o="$(cat "$LOCK/owner" 2>/dev/null)"; p="${o%% *}"
+  [ -n "$p" ] && [ "$p" -eq "$p" ] 2>/dev/null && [ "$o" = "$p $(ps -o lstart= -p "$p" 2>/dev/null)" ]; }
+take_lock(){ mkdir "$LOCK" 2>/dev/null || return 1; printf '%s\n' "$me" > "$LOCK/owner.$$" && mv -f "$LOCK/owner.$$" "$LOCK/owner"; }
+if ! take_lock; then
+  for i in 1 2 3 4 5; do [ -f "$LOCK/owner" ] && break; sleep 0.4; done      # another start may be between its mkdir and its owner file
+  if owner_alive; then fail 6 "another ./play is running (pid $(cut -d' ' -f1 "$LOCK/owner")). Wait for it or close it; one game at a time."; fi
+  if [ ! -f "$LOCK/owner" ] && [ -z "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then fail 6 "another ./play is just starting"; fi
+  mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null && rm -rf "$LOCK.stale.$$"      # stale: the owner is gone (rename first: only one start reclaims it)
+  take_lock || fail 6 "another ./play has just started"
+fi
+JOB=""; CLEANED=0
+cleanup(){ [ $CLEANED = 1 ] && return; CLEANED=1
+  if [ -n "$JOB" ] && kill -0 "$JOB" 2>/dev/null; then kill -TERM -- "-$JOB" 2>/dev/null || kill -TERM "$JOB" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 -- "-$JOB" 2>/dev/null || break; sleep 0.3; done; kill -KILL -- "-$JOB" 2>/dev/null; fi
+  [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$me" ] && rm -rf "$LOCK"; }
+stopped(){ trap - INT TERM HUP; echo; say "play: stopped. Nothing is lost: the next ./play $WORD continues where this one stopped."; cleanup; exit 130; }
+trap cleanup EXIT; trap stopped INT TERM HUP
+# run_bg LOG CMD...: the command in its own process group (so Ctrl+C / closing the window stops all of it), a progress line while it runs
+run_bg(){ local log="$1" pat="$2" t0; shift 2; t0=$(date +%s)
+  set -m; "$@" < /dev/null > "$log" 2>&1 & JOB=$!; set +m
+  while kill -0 "$JOB" 2>/dev/null; do
+    printf '\r[%4ds] %s' $(( $(date +%s) - t0 )) "$(grep -a -E "$pat" "$log" 2>/dev/null | tail -1 | tr -d '\r' | cut -c1-90)        "; sleep 5; done
+  wait "$JOB"; local rc=$?; JOB=""; echo; return $rc; }
+free_gb(){ df -Pk "$1" 2>/dev/null | awk 'NR==2{print int($4/1048576)}'; }
+
+# the app of this title = the one whose bundle id is com.nativeps5.<id> (its folder name comes from the game's own title)
+find_app(){ local a id="${1:-$T}"; for a in "$NPS5_SCRATCH"/apps/*.app; do [ -d "$a" ] && [ "$(plutil -extract CFBundleIdentifier raw -o - "$a/Contents/Info.plist" 2>/dev/null)" = "com.nativeps5.$id" ] && { printf '%s\n' "$a"; return 0; }; done; return 1; }
+# ---- --pack / --unpack: carry a built game to another Mac (no translation there; the shader cache is per GPU and is made there) -------------
+# A pack = one zip per game with the translated app (scratch/apps/<name>.app + its markers), the unpacked game folder (scratch/game/<stem>/,
+# the executables and stubs of the package, never the package itself), the Unreal list if any, and the tier-1 build folder if there is one.
+# Not in it: the .pkg (the game still reads its data from it: put it in games/), shader caches, logs, runs, saves. It holds the game's content: PRIVATE.
+# The app has this bundle's root path inside it, so a pack is only taken from / put into a bundle on the stable path (see ROOTLINK above).
+if [ $MODE != play ]; then
+  . nativeps5/scripts/nps5-env.sh
+  PACKFMT=nps5pack/1
+  bundle_id(){ { cat VERSION.txt 2>/dev/null; } | shasum | cut -c1-16; }
+  jget(){ python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],""))' "$1" "$2" 2>/dev/null; }
+  pack_one(){ local t="$1" an app a0 stem gd mk dl pj files z to ps sz sh pn st
+    an=$(title_name "$t"); app=$(find_app "$t") || { say "pack: $an ($t) is not built on this Mac: ./play ${an:-$t} --build-only first" >&2; return 1; }
+    mk="$NPS5_SCRATCH/apps/.$t.built"; dl="$NPS5_SCRATCH/apps/.$t.dlc"
+    [ -f "$mk" ] && [ -x "$app/Contents/MacOS/nps5-title" ] || { say "pack: $an is not completely built (no finished-build marker): ./play $t --build-only" >&2; return 1; }
+    a0=$(sed -n 's/^PS4_APP_DIR=//p' "$app/Contents/Resources/launch.env" 2>/dev/null | head -1); stem=$(basename "$(dirname "$a0")"); gd="$NPS5_SCRATCH/game/$stem"
+    files=("scratch/apps/$(basename "$app")" "scratch/apps/.$t.built"); [ -f "$dl" ] && files+=("scratch/apps/.$t.dlc")
+    ps="package"; sz=""; sh=""; pn=""
+    if [ -f "$gd/game.json" ] && [ -d "$gd/app0" ]; then
+      files+=("scratch/game/$stem/app0" "scratch/game/$stem/game.json"); [ -d "$gd/pkgidx" ] && files+=("scratch/game/$stem/pkgidx")
+      sz=$(jget "$gd/game.json" size); sh=$(jget "$gd/game.json" sha); pn=$(basename "$(jget "$gd/game.json" pkg)")
+      [ -n "$sh" ] || say "pack: note: the game folder of $an was made by an older play (no content hash in game.json); the target finds its package by name and size." >&2
+    else ps="folder"; say "pack: note: $an was built from a game folder (not a package); the target Mac needs the same dump folder." >&2; fi
+    [ -f "$NPS5_SCRATCH/uecvar/$t.list" ] && files+=("scratch/uecvar/$t.list" "scratch/uecvar/$t.list.sha")
+    [ -d "$NPS5_SCRATCH/buildhome/$t/build" ] && files+=("scratch/buildhome/$t/build")
+    to="${PACKTO:-$HERE/out/packs}"; case "$to" in /*) ;; *) to="$ORIG_PWD/$to";; esac; mkdir -p "$to" || { say "pack: cannot write $to" >&2; return 1; }
+    z="$to/nps5-pack-$t-$(date +%Y%m%d-%H%M%S).zip"; st="$(mktemp -d "$to/.packing.XXXXXX")" || return 1
+    python3 -I - "$st/pack.json" "$PACKFMT" "$t" "$(basename "$app")" "$(cat "$dl" 2>/dev/null || echo none)" "$HERE" "$(bundle_id)" "$ps" "$stem" "$pn" "$sz" "$sh" "$(date '+%F %T')" <<'PYX' || { rm -rf "$st"; return 1; }
+import json, sys
+k = ["format", "title", "app", "dlc_sig", "root", "bundle", "source", "game_stem", "pkg_name", "pkg_size", "pkg_sha", "made"]
+d = dict(zip(k, sys.argv[2:])); d["pkg_size"] = int(d["pkg_size"]) if d["pkg_size"] else None
+json.dump(d, open(sys.argv[1], "w"), indent=1)
+PYX
+    printf 'This is the content of a game you own (translated code + unpacked folder). Private: never publish it or put it in a repository.\n' > "$st/PACK-PRIVATE.txt"
+    say "packing $an ($t) -> $z"
+    ( cd "$HERE" && printf '%s\n' "${files[@]}" | zip -q -1 -ry "$z.part" -@ -x '*/build/*.o' '*/build/*.s' '*/build/*.c' '*/build/native' '*/build/native_*' '*/build/runtime/*' ) && ( cd "$st" && zip -q -0 "$z.part" pack.json PACK-PRIVATE.txt ) && mv -f "$z.part" "$z" || { rm -rf "$st" "$z.part"; say "pack: zip failed (disk full?)" >&2; return 1; }
+    rm -rf "$st"; say "packed: $z ($(du -h "$z" | cut -f1)); next Mac: ./play --unpack <this zip>, put $([ "$ps" = package ] && echo "${pn:-the .pkg}" || echo "the dump folder") into games/, then ./play ${an:-$t}"; }
+  if [ $MODE = pack ]; then
+    [ "$ROOT_STABLE" = 1 ] || [ $FORCE = 1 ] || fail 3 "this bundle runs from $HERE, not from the stable path $ROOTLINK (another bundle on this Mac holds it, or it is not writable), so its apps would only work from here. Close the other ./play, start this one once, then pack. (--force packs anyway)"
+    rcp=0
+    if [ "$T" = ALL ]; then n=0; for m in "$NPS5_SCRATCH"/apps/.PPSA*.built; do [ -f "$m" ] || continue; i=$(basename "$m" .built); i="${i#.}"; n=$((n+1)); pack_one "$i" || rcp=1; done
+      [ $n = 0 ] && { say "pack: no game is built on this Mac yet" >&2; rcp=1; }
+    else pack_one "$T" || rcp=1; fi
+    exit $rcp
+  fi
+  # --unpack
+  case "$UNPACKSRC" in /*) ;; *) UNPACKSRC="$ORIG_PWD/$UNPACKSRC";; esac
+  [ -f "$UNPACKSRC" ] || fail 2 "no such pack: $UNPACKSRC"
+  PJ="$NPS5_SCRATCH/.unpack.$$.json"; unzip -p "$UNPACKSRC" pack.json > "$PJ" 2>/dev/null && [ "$(jget "$PJ" format)" = "$PACKFMT" ] || { rm -f "$PJ"; fail 2 "$UNPACKSRC is not an nps5 pack (no pack.json of format $PACKFMT)"; }
+  pt=$(jget "$PJ" title); pa=$(jget "$PJ" app); pr=$(jget "$PJ" root); pb=$(jget "$PJ" bundle); pn=$(jget "$PJ" pkg_name); pstem=$(jget "$PJ" game_stem); rm -f "$PJ"
+  [ -n "$(title_name "$pt")" ] || fail 2 "this bundle has no profile for $pt (the pack is of another bundle version)"
+  [ "$pb" = "$(bundle_id)" ] || [ $FORCE = 1 ] || fail 3 "the pack was made with another bundle version (pack $pb, this bundle $(bundle_id)). A translated app only fits the bundle it was made with: unpack the matching bundle, or translate here (./play $(title_name "$pt")). --force uses it anyway."
+  [ "$pr" = "$HERE" ] && [ "$ROOT_STABLE" = 1 ] || [ $FORCE = 1 ] || fail 3 "the pack was made at $pr; this bundle runs from $HERE (stable path $ROOTLINK is $([ "$ROOT_STABLE" = 1 ] && echo ok || echo "not available")). The app has that path inside it. Free $ROOTLINK (close the other ./play) or translate here. --force uses it anyway (tier-1 fixes at run time may not work)."
+  fg=$(free_gb "$NPS5_SCRATCH"); say "unpacking $(basename "$UNPACKSRC") into $NPS5_SCRATCH (${fg:-?} GB free) ..."
+  [ -d "$NPS5_SCRATCH/apps/$pa" ] && rm -f "$NPS5_SCRATCH/apps/.$pt.built" && rm -rf "$NPS5_SCRATCH/apps/$pa"      # an old copy of the app: the marker goes first, so a cut-short unpack never counts as built
+  [ -n "$pstem" ] && [ -f "$NPS5_SCRATCH/game/$pstem/game.json" ] && rm -rf "$NPS5_SCRATCH/game/$pstem"
+  rm -f "$NPS5_SCRATCH/apps/.$pt.built.new"
+  unzip -q -o "$UNPACKSRC" -x pack.json PACK-PRIVATE.txt "scratch/apps/.$pt.built" -d "$HERE" || fail 5 "unpacking failed (disk full?); nothing is marked built; ./play --unpack again"
+  unzip -q -o "$UNPACKSRC" "scratch/apps/.$pt.built" -d "$HERE" || fail 5 "unpacking failed at the end"                      # the marker last
+  [ -x "$NPS5_SCRATCH/apps/$pa/Contents/MacOS/nps5-title" ] || fail 5 "the pack did not give a working app"
+  xattr -dr com.apple.quarantine "$NPS5_SCRATCH/apps/$pa" 2>/dev/null
+  # the tier-1 manifest (text, next to the build folder) names the game's eboot and the translator by absolute path: point them at this bundle
+  python3 -I - "$NPS5_SCRATCH/buildhome/$pt/build/lifter_manifest.json" "$HERE" <<'PYX' || fail 5 "cannot update the tier-1 manifest"
+import json, os, re, sys
+f, root = sys.argv[1:3]
+if os.path.isfile(f):
+    d = json.load(open(f)); t = d.get("tier1", {})
+    for k, v in list(t.items()):
+        if isinstance(v, str):
+            m = re.match(r"^/.*?(/scratch/|/ps5recomp/)(.*)$", v)
+            if m: t[k] = root + m.group(1) + m.group(2)
+    # the manifest also records the eboot's size and mtime (tier-1 refuses an eboot that "changed since the translation"); a zip keeps
+    # whole seconds only, so the copy has another mtime: when its content hash is the recorded one it is the same file -> record the copy's
+    e = t.get("elf", "")
+    if os.path.isfile(e) and t.get("elf_sha256"):
+        import hashlib
+        h = hashlib.sha256(open(e, "rb").read()).hexdigest()
+        if h == t["elf_sha256"]:
+            st = os.stat(e); t["elf_size"] = st.st_size; t["elf_mtime_ns"] = st.st_mtime_ns
+        else:
+            print("play: note: the unpacked eboot does not match the pack's tier-1 manifest (tier-1 fixes at run time will be refused)", file=sys.stderr)
+    json.dump(d, open(f + ".new", "w"), indent=1); os.replace(f + ".new", f)
+PYX
+  say "unpacked $(title_name "$pt"): translation skipped. Put ${pn:-the .pkg} into $HERE/games/ (the game reads its data from it), then ./play $(title_name "$pt")   (first start: shader cache only)"
+  exit 0
+fi
+
+# ---- the game: games/ folder (a .pkg or the dump folder), unless --game / NPS5_GAME says otherwise -------------------------------
+if [ -z "$GAME" ]; then
+  for c in games/*"$T"*.pkg games/"$T"/ games/*"$T"*/; do [ -e "$c" ] && case "$c" in games/DLC*) ;; *) GAME="${c%/}"; break;; esac; done
+fi
+# no file name has the title id: the package / dump folder whose own param.json says it is this title (nps5 gamesrc reads it, ~1 s)
+if [ -z "$GAME" ]; then
+  for c in games/*.pkg games/*/; do [ -e "$c" ] || continue; case "$c" in games/DLC*|games/*PPSA[0-9]*) continue;; esac
+    NPS5_SCRATCH="$HERE/scratch" nativeps5/scripts/nps5 gamesrc "$T" "${c%/}" > /dev/null 2>&1 < /dev/null && { GAME="${c%/}"; break; }; done
+fi
+# a dump that stays on the transfer drive: games/dump-location.txt names it relative to the drive's root; any mounted volume that has it is used
+if [ -z "$GAME" ] && [ -f games/dump-location.txt ]; then
+  MINE=""; while IFS= read -r rel || [ -n "$rel" ]; do rel="${rel%$'\r'}"; [ -n "$rel" ] || continue
+    case "$rel" in PPSA[0-9]*" "*) [ "${rel%% *}" = "$T" ] || continue; rel="${rel#* }";; esac      # "<title id> <path>" lines of other titles are skipped
+    MINE="$rel"
+    for v in "${PLAY_VOLUMES:-/Volumes}"/*; do [ -e "$v/$rel" ] && { GAME="$v/$rel"; break 2; }; done; done < games/dump-location.txt
+  [ -n "$GAME" ] && say "game found on the drive: $GAME"
+  [ -z "$GAME" ] && [ -n "$MINE" ] && fail 4 "$APPNAME stays on the transfer drive ($MINE), but no mounted drive has it. Plug the drive in (any name works), or copy the .pkg into $HERE/games/"
+fi
+case "$GAME" in ""|/*) ;; games/*) [ -e "$GAME" ] || GAME="$ORIG_PWD/$GAME";; *) GAME="$ORIG_PWD/$GAME";; esac   # --game / NPS5_GAME relative to where ./play was started
+[ -n "$GAME" ] && [ -e "$GAME" ] || fail 4 "no game found for $APPNAME ($T). Copy its .pkg (or the dump folder) into  $HERE/games/  and start again (or: ./play $WORD --game /path/to/it)"
+GAME="$(cd "$(dirname "$GAME")" && pwd -P)/$(basename "$GAME")"
+[ -r "$GAME" ] || fail 4 "the game at $GAME cannot be read (permissions; on a drive: Finder > Get Info > Ignore ownership)"
+
+. nativeps5/scripts/nps5-env.sh
+mkdir -p "$NPS5_SCRATCH/apps" "$NPS5_HOME" || fail 5 "cannot write into $NPS5_SCRATCH"
+# the USER's save carried by this bundle (saves/<id>/save, only a +saves bundle has it): installed once as this Mac's save <SAVE|user>;
+# existing progress on this Mac is never overwritten without --use-bundle-save, and then it is backed up first (never deleted)
+BS="saves/$T/save"
+if [ -d "$BS" ]; then
+  SAVE="${SAVE:-user}"; DEST="$NPS5_SCRATCH/userdata/$T/$SAVE"; BSRC="$(sed -n 's/^last written: //p' "saves/$T/SOURCE.txt" 2>/dev/null)"
+  if [ ! -e "$DEST" ]; then ACT=install
+  elif diff -rq -x .DS_Store "$BS" "$DEST" > /dev/null 2>&1; then ACT=same
+  elif [ $USEB = 1 ]; then ACT=replace; else ACT=keep; fi
+  case $ACT in
+    same) say "bundle save: already in place ($DEST)";;
+    keep) say "bundle save available for $APPNAME (save of $BSRC); your progress on this Mac is kept. ./play $WORD --use-bundle-save replaces it (yours is backed up first).";;
+    *) bk="$DEST.bak-MASTER-m5-$(date +%m%d-%H%M%S)"
+       if [ $DRY = 1 ]; then say "DRY RUN: would install the bundle save of $BSRC as $DEST${bk:+ }$([ $ACT = replace ] && echo "(existing one backed up as $(basename "$bk") first)")"; else
+         mkdir -p "$(dirname "$DEST")" && rm -rf "$DEST.installing" && cp -R "$BS" "$DEST.installing" && chmod -R u+w "$DEST.installing" || fail 5 "cannot copy the bundle save into $DEST"
+         if [ $ACT = replace ]; then mv "$DEST" "$bk" || fail 5 "cannot back up $DEST"; fi
+         mv "$DEST.installing" "$DEST" || fail 5 "cannot install the bundle save"
+         say "bundle save installed: save of $BSRC -> $DEST$([ $ACT = replace ] && echo " (your previous one: $(basename "$bk"))")"; fi;;
+  esac
+fi
+# add-ons (DLC): `nps5 build` reads them from the DLC folder beside the game (the .pkg's folder, or inside the game folder) unless --dlc names one; they are part of the
+# built app, so a changed add-on set (names + sizes) rebuilds the app on the next start
+DLCARGS=(); case "$DLC" in "") DD=""; [ -d "$GAME" ] && DD="$GAME/DLC" || DD="$(dirname "$GAME")/DLC";; off) DD=""; DLCARGS=(--no-dlc);;
+  /*) DD="$DLC"; DLCARGS=(--dlc "$DLC");; *) DD="$ORIG_PWD/$DLC"; DLCARGS=(--dlc "$DD");; esac
+if [ "$DLC" = off ]; then DSIG=off; elif [ -d "$DD" ]; then DSIG=$(cd "$DD" && find . -maxdepth 2 -type f ! -name '.*' -exec stat -f '%N %z' {} + 2>/dev/null | LC_ALL=C sort | shasum | cut -c1-16)
+  [ -n "$(cd "$DD" && find . -maxdepth 2 -type f ! -name '.*' 2>/dev/null | head -1)" ] || DSIG=none      # an empty add-on folder = no add-ons (moving the game next to another, empty DLC folder must not rebuild the app)
+else DSIG=none; fi
+[ "$DLC" != "" ] && [ "$DLC" != off ] && [ ! -d "$DD" ] && fail 2 "the add-on folder $DD does not exist"
+DLCF="$NPS5_SCRATCH/apps/.$T.dlc"
+APP=$(find_app) || APP="$NPS5_SCRATCH/apps/$APPNAME.app"
+# an app counts as built only with the marker written after a build that ended well (an interrupted build leaves a half app behind)
+MARK="$NPS5_SCRATCH/apps/.$T.built"
+if [ -f "$MARK" ] && [ -x "$APP/Contents/MacOS/nps5-title" ] && [ "$(cat "$DLCF" 2>/dev/null || echo none)" != "$DSIG" ]; then
+  say "add-ons changed since the app was built: it is built again to match (the DLC folder: ${DD:-off})"; [ $DRY = 1 ] || rm -f "$MARK"; NEEDBUILD=1; fi
+if [ ! -f "$MARK" ] || [ ! -x "$APP/Contents/MacOS/nps5-title" ] || [ "${NEEDBUILD:-0}" = 1 ]; then
+  if [ $DRY = 1 ]; then
+    if [ "$DLC" != off ] && [ -d "$DD" ] && [ -f nativeps5/scripts/nps5lib/addcont.py ]; then NPS5_SCRATCH="$NPS5_SCRATCH" python3 -I - "$HERE/nativeps5/scripts/nps5lib/addcont.py" "$GAME" "$DD" <<'PYX' 2>&1 | sed 's/^nps5 build: /DRY RUN: /'
+import importlib.util, os, sys
+sp = importlib.util.spec_from_file_location("addcont", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+p = m.build_step(sys.argv[2], sys.argv[3], dict(os.environ), log=lambda t: print(t))
+if p: os.remove(p)
+PYX
+    else say "DRY RUN: add-ons: none ($([ "$DLC" = off ] && echo "--no-dlc" || echo "no DLC folder at $DD"))"; fi
+    say "DRY RUN: would translate $GAME into $APP (first start)"; else
+    fg=$(free_gb "$NPS5_SCRATCH"); [ "${fg:-0}" -ge "${PLAY_MIN_BUILD_GB:-25}" ] || \
+      fail 5 "the first start needs about 25 GB free on this disk, there are ${fg:-?} GB. Free some space (or move this folder to a bigger disk) and start again."
+    say "=== First start: translating your game on this Mac (15-40 minutes; the Mac gets busy and warm; the line below shows what it does). Ctrl+C stops it; the next start continues. ==="
+    nj=${PLAY_JOBS:-$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}
+    [ "$nj" -gt 10 ] && nj=10; mj=$(( ram_gb / 4 )); [ "$mj" -ge 2 ] && [ "$nj" -gt "$mj" ] && nj=$mj   # big C files: about 4 GB per compile job at most
+    rm -f "$MARK"; LOG="$NPS5_SCRATCH/build-$T.log"; t0=$(date +%s)
+    if ! run_bg "$LOG" '^\[ps4-recomp\] \[|^\[nps5\]|^nps5 build' nativeps5/scripts/nps5 build "$GAME" -o "$NPS5_SCRATCH/apps" -j "$nj" "${DLCARGS[@]+"${DLCARGS[@]}"}"; then
+      tail -15 "$LOG" >&2; fg=$(free_gb "$NPS5_SCRATCH"); [ "${fg:-0}" -lt 3 ] && say "play: the disk is full (${fg:-0} GB free): free space, then start again." >&2
+      fail 7 "the translation failed; send $LOG back (see README-M5.md). Starting again continues from where it stopped."
+    fi
+    APP=$(find_app) || APP="$NPS5_SCRATCH/apps/$APPNAME.app"
+    [ -x "$APP/Contents/MacOS/nps5-title" ] || fail 7 "the translation ended without $APP; send $LOG back (see README-M5.md)"
+    printf '%s\n' "$DSIG" > "$DLCF"; date '+%F %T' > "$MARK"; say "translated in $(( $(date +%s) - t0 )) s"
+  fi
+fi
+# ---- Unreal titles (profile row env_required / env_advised NPS5_UECVAR_LIST): the console-variable list of the player's OWN executable ----
+# Made once here with the bundled `uecvar` (xref + dumplist, README step 4), kept in scratch/uecvar/ (never shipped), and handed to nps5 through
+# the title's env file (nps5 run scrubs the shell environment, so an exported NPS5_UECVAR_LIST would never arrive). --uecvar FILE overrides.
+UECENV=""
+UECW=$(awk -F'\t' '($1=="env_required"||$1=="env_advised")&&$2=="NPS5_UECVAR_LIST"{print $1; exit}' "nativeps5/games/$T/game.tsv" 2>/dev/null)
+if [ $BUILDONLY = 0 ] && { [ -n "$UECW" ] || [ -n "$UECVAR" ]; }; then
+  if [ -n "$UECVAR" ]; then
+    case "$UECVAR" in /*) ;; *) UECVAR="$ORIG_PWD/$UECVAR";; esac
+    [ -s "$UECVAR" ] || fail 2 "--uecvar $UECVAR: not a file (or empty)"
+    LIST="$UECVAR"
+  else
+    LIST="$NPS5_SCRATCH/uecvar/$T.list"; UEBIN="$HERE/ps5recomp/bin/uecvar"
+    EBSHA=$(nativeps5/scripts/nps5 gamesrc "$T" "$GAME" --make --sh 2>/dev/null < /dev/null | sed -n "s/^GS_EBOOT_SHA=//p")
+    if [ ! -s "$LIST" ] || [ -z "$EBSHA" ] || [ "$(cat "$LIST.sha" 2>/dev/null)" != "$EBSHA" ]; then
+      A0=$(nativeps5/scripts/nps5 gamesrc "$T" "$GAME" --make --sh 2>/dev/null < /dev/null | sed -n "s/^GS_APP0=//p" | head -1); A0=$(eval "printf '%s' $A0" 2>/dev/null)
+      ULOG="$NPS5_SCRATCH/uecvar/$T.log"; mkdir -p "$NPS5_SCRATCH/uecvar"
+      say "=== Making the Unreal console-variable list from your game's own executable (once, about a minute) ==="
+      if [ -x "$UEBIN" ] && [ -f "$A0/eboot.bin" ] && "$UEBIN" xref -o "$LIST.json.tmp" "$A0/eboot.bin" > "$ULOG" 2>&1 \
+         && "$UEBIN" dumplist "$LIST.json.tmp" > "$LIST.tmp" 2>> "$ULOG" && [ -s "$LIST.tmp" ]; then
+        mv -f "$LIST.tmp" "$LIST" && printf '%s\n' "$EBSHA" > "$LIST.sha"; rm -f "$LIST.json.tmp"; say "console-variable list: $(wc -l < "$LIST" | tr -d ' ') entries"
+      else
+        rm -f "$LIST.tmp" "$LIST.json.tmp"; LIST=""
+        if [ "$UECW" = env_required ]; then tail -5 "$ULOG" >&2; fail 7 "$APPNAME needs its console-variable list and it could not be made from your game's executable; send $ULOG back (see README-M5.md). Or pass your own: ./play $WORD --uecvar FILE"; fi
+        say "play: note: the console-variable list for $APPNAME could not be made (see $ULOG); it still runs, with the first-start render-fence risk the profile notes." >&2
+      fi
+    fi
+  fi
+  [ -n "$LIST" ] && case "$LIST" in *'"'*|*"'"*) fail 3 "the list path contains a quote ($LIST)";; *) UECENV="NPS5_UECVAR_LIST=\"$LIST\"";; esac
+fi
+# this Mac's paths for the title (written fresh each start, atomically; nothing else keeps a path)
+{ printf 'BIN="%s"\nGAME="%s"\nGPU=kyty\nRUNTIME=keel\nKEEL_LIB="%s"\nKK="%s"\nLIBS="%s"\n' "$APP/Contents/MacOS/nps5-title" "$GAME" \
+    "$NPS5_ROOT/kyty/build-arm64/keel_gpu.dylib" "$NPS5_ROOT/build/kosmickrisp" "$NPS5_ROOT/anyps5/build-arm64"
+  printf "ENV='%s'\n" "${UECENV:+$UECENV }NPS5_TIER1_TRANSLATOR=\"$NPS5_ROOT/ps5recomp/bin/nps5\""; } > "nativeps5/titles/$T.env.tmp" && \
+  mv -f "nativeps5/titles/$T.env.tmp" "nativeps5/titles/$T.env" || fail 5 "cannot write nativeps5/titles/$T.env"
+[ $BUILDONLY = 1 ] && { say "built: $APP"; exit 0; }
+cd nativeps5 || exit 3
+if [ $DRY = 1 ]; then cleanup; trap - EXIT; exec scripts/nps5 run $T --play --runtime keel ${SAVE:+--save "$SAVE"} --dry-run "${EXTRA[@]+"${EXTRA[@]}"}"; fi
+fg=$(free_gb "$NPS5_SCRATCH"); [ "${fg:-0}" -ge 5 ] || fail 5 "only ${fg:-?} GB free on this disk; the game needs 5 GB for its caches and logs. Free some space and start again."
+# the shader cache of this Mac: once (it compiles the shipped list; 0 compiles while playing afterwards). A stopped prepare continues.
+if ! scripts/nps5 cache status $T --renderer metal > /dev/null 2>&1; then
+  say "=== Preparing the shader cache (first start only, 10-20 minutes). Ctrl+C stops it; the next start continues. ==="
+  PLOG="$NPS5_SCRATCH/prepare-$T.log"
+  NPS5_RUN_REASON="${NPS5_RUN_REASON:-first start prepare}" run_bg "$PLOG" '.' scripts/nps5 cache prepare $T || \
+    { tail -15 "$PLOG" >&2; fail 8 "the shader preparation failed; send $PLOG back (see README-M5.md). Starting again continues from where it stopped."; }
+fi
+[ $PREPONLY = 1 ] && { say "shader cache prepared"; exit 0; }
+say "=== Starting $APPNAME. The warm-up window closes by itself - that is not a crash. ==="
+# the game run keeps the lock until it ends (exec would drop the trap): run it as a child, pass its exit code on
+if [ "${PLAY_TEST:-0}" = 1 ]; then   # rehearsal / smoke: small window on the built-in screen, muted, no rumble, time limit
+  s=${PLAY_TEST_SECS:-180}
+  set -m; NPS5_RUN_REASON="${NPS5_RUN_REASON:-bundle rehearsal}" scripts/nps5 run $T --runtime keel --tag "m5test_$(date +%m%d_%H%M%S)" --class func --secs "$s" --until "time:$(( s - 10 ))" ${SAVE:+--save "$SAVE"} \
+    --env NPS5_WINDOW_SCREEN=builtin:tl --env NPS5_WINDOW_PERCENT=40 --env KYTY_AUDIO_MASTER_VOLUME=0 --env NPS5_HAPTICS=0 --env NPS5_RUMBLE_SCALE=0 --env NPS5_SHOW_FPS=1 --env KYTY_FLIGHTREC=1 "${EXTRA[@]+"${EXTRA[@]}"}" < /dev/null &
+else
+  # player default window: 80 % centred on the main display (the runtime's own 33 % top-left default is a test size);
+  # NPS5_WINDOW_* words given after -- (e.g. by the launcher) win, so these are only added when none is given
+  WIN=(); case " ${EXTRA[*]+${EXTRA[*]}} " in *NPS5_WINDOW_SCREEN=*|*KYTY_GPU_FULLSCREEN=*) ;; *) WIN=(--env NPS5_WINDOW_SCREEN=main:center);; esac
+  case " ${EXTRA[*]+${EXTRA[*]}} " in *NPS5_WINDOW_PERCENT=*) ;; *) WIN+=(--env NPS5_WINDOW_PERCENT=80);; esac
+  set -m; scripts/nps5 run $T --play --runtime keel --tag "release_play_m5_$(date +%m%d_%H%M%S)" ${SAVE:+--save "$SAVE"} ${WIN[@]+"${WIN[@]}"} "${EXTRA[@]+"${EXTRA[@]}"}" < /dev/null &
+fi
+JOB=$!; set +m; wait "$JOB"; rc=$?; JOB=""; exit $rc

@@ -1,0 +1,17 @@
+nativeps5 v2.0 on the M5 - start here
+
+1. Plug in the T5. In Finder open T5 > nps5-transport > nps5-v20-final.
+2. Double-click "Setup nativeps5.command". Type the games to copy (ASTRO PLAYROOM SPARTA SHINOBI RAYMAN, or ALL; Enter = ASTRO).
+   It copies the bundle and those games (with add-ons) to ~/nativeps5-v2.0 and opens that folder.
+   First time only it may ask to install Apple's Command Line Tools: click Install, then double-click Setup again.
+3. From then on: double-click "Play ASTRO.command" (one file per game) in ~/nativeps5-v2.0. The T5 is not needed to play.
+
+First start of each game: about 7-10 minutes (unpack, translate, shaders).
+Packed games (a folder nps5-transport/packs/<game id>/ with a nps5-pack zip on the T5): Setup installs them too, so this Mac only makes the shader cache
+(about 10-20 minutes, once; shader caches are per Mac and cannot be carried). The .pkg is still copied: the game reads its data from it.
+A WARM-UP WINDOW OPENS AND CLOSES BY ITSELF. IT IS NOT A CRASH. The game reopens after it.
+Space: ASTRO needs about 60 GB free (37 GB package + first start).
+Your saves: ASTRO BOT, Astro's Playroom and SHINOBI start from your save.
+Bring progress back: in Terminal  cd ~/nativeps5-v2.0 && ./play --export-save ASTRO   (zip lands in out/)
+Running Setup again is safe: copied games are skipped, a newer bundle zip is applied, games/saves/caches are kept.
+Moving a game's .pkg (T5 -> games/ or anywhere): fine, the game is found by its size and content, not by where it is. Nothing is translated or unpacked again.
