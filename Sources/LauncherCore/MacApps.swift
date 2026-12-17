@@ -5,7 +5,6 @@
 // Exit code 0 iff ok. The launcher remembers each made app (settings.json "madeApps") and marks it "rebuild app" when the bundle's runtime libs or the
 // game's profile are no longer the ones the app was made from.
 import Foundation
-import CryptoKit
 
 public enum AppRefusal: String, Codable, Equatable, CaseIterable {
     case notBuilt = "not_built", notPrepared = "not_prepared", noOverlay = "no_overlay", gameMissing = "game_missing", envCap = "env_cap", signFailed = "sign_failed"
@@ -113,15 +112,46 @@ public struct RuntimeFingerprint: Equatable {
     public var profileSha: String?
     public init(keelGpu: String? = nil, libnps5Gpu: String? = nil, profileSha: String? = nil) { self.keelGpu = keelGpu; self.libnps5Gpu = libnps5Gpu; self.profileSha = profileSha }
 
-    static func sha12(_ url: URL) -> String? {
-        guard let d = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        return SHA256.hash(data: d).prefix(6).map { String(format: "%02x", $0) }.joined()
+    public static func parse(_ text: String) -> RuntimeFingerprint? {
+        struct Reply: Decodable {
+            let ok: Bool
+            let libs: [String: String]?
+            let profile_sha: String?
+        }
+        let decoder = JSONDecoder()
+        for line in text.split(whereSeparator: { $0.isNewline }).reversed() {
+            guard let r = try? decoder.decode(Reply.self, from: Data(line.utf8)) else { continue }
+            guard r.ok else { return nil }
+            return RuntimeFingerprint(keelGpu: r.libs?["keel_gpu"], libnps5Gpu: r.libs?["libnps5_gpu"], profileSha: r.profile_sha)
+        }
+        return nil
     }
-    /// The files named here must be the ones the engine hashes (the bundle's runtime libs and the title's profile row file).
+
+    public static func fromEngine(bundle: PlayBundle, title: String,
+                                  run: ([String], [String: String], URL) -> (code: Int32, out: String)? = runPython) -> RuntimeFingerprint {
+        let engine = AppMaker.engineURL(bundle)
+        guard FileManager.default.fileExists(atPath: engine.path),
+              let r = run([engine.path, "--fingerprint", "--json", "--title", title], AppMaker.environment(bundle: bundle), bundle.root),
+              r.code == 0, let fp = parse(r.out) else { return RuntimeFingerprint() }
+        return fp
+    }
+
+    public static func runPython(_ args: [String], _ env: [String: String], _ cwd: URL) -> (code: Int32, out: String)? {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.arguments = args; p.environment = env; p.currentDirectoryURL = cwd
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice; p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let killer = DispatchWorkItem { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: killer)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit(); killer.cancel()
+        guard p.terminationReason == .exit else { return nil }
+        return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    // LibraryModel still calls current.
     public static func current(bundle: PlayBundle, title: String) -> RuntimeFingerprint {
-        RuntimeFingerprint(keelGpu: sha12(bundle.root.appendingPathComponent("kyty/build-arm64/keel_gpu.dylib")),
-                           libnps5Gpu: sha12(bundle.root.appendingPathComponent("anyps5/build-arm64/core/libs/libs/unpatched/libnps5_gpu.dylib")),
-                           profileSha: sha12(bundle.root.appendingPathComponent("nativeps5/games/\(title)/game.tsv")))
+        fromEngine(bundle: bundle, title: title)
     }
 }
 
@@ -150,32 +180,76 @@ public struct AppCheck: Equatable {
     public var present: Bool
     public var signatureOK: Bool?       // nil: not checked (app missing)
     public var gameFound: Bool?         // nil: the app records no game path
+    public var gameNote: String?
     public var staleness: AppStaleness
     public var ok: Bool { present && signatureOK == true && gameFound != false }
 
-    /// The game paths an app's launch.env points at (PS4_APP_DIR, NPS5_PKG, NPS5_GAME), quotes stripped.
-    public static func gamePaths(launchEnv text: String) -> [String] {
+    public static let supportRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/nativeps5")
+
+    public static func gamePaths(launchEnv text: String, support: URL? = nil, contents: URL? = nil) -> [String] {
         var out: [String] = []
         for line in text.split(separator: "\n") {
-            for k in ["PS4_APP_DIR", "NPS5_PKG", "NPS5_GAME"] where line.hasPrefix(k + "=") {
+            for k in ["PS4_APP_DIR", "NPS5_APP0_DIR", "NPS5_PKG", "NPS5_GAME"] where line.hasPrefix(k + "=") {
                 var v = String(line.dropFirst(k.count + 1)).trimmingCharacters(in: .whitespaces)
                 if v.count >= 2, let f = v.first, f == v.last, f == "\"" || f == "'" { v = String(v.dropFirst().dropLast()) }
+                if let support { v = v.replacingOccurrences(of: "${SUPPORT}", with: support.path) }
+                if let contents { v = v.replacingOccurrences(of: "${CONTENTS}", with: contents.path) }
                 if !v.isEmpty { out.append(v) }
             }
         }
         return out
     }
 
-    public static func check(_ app: MadeApp, fingerprint: RuntimeFingerprint?, verifySignature: (URL) -> Bool = AppCheck.codesignVerifies) -> AppCheck {
+    private struct Game: Decodable {
+        let kind: String
+        let title, path, pkg: String?
+        let size: Int64?
+
+        static func read(_ url: URL) -> Game? {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(Game.self, from: data)
+        }
+
+        func matches(_ title: String, identity: Game?) -> Bool {
+            let expected = identity ?? self
+            guard kind == expected.kind, (self.title ?? title) == title, (expected.title ?? title) == title,
+                  let path = path ?? pkg, path.hasPrefix("/") else { return false }
+            let url = URL(fileURLWithPath: path)
+            guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]) else { return false }
+            switch kind {
+            case "package":
+                guard info.isRegularFile == true, let size = info.fileSize else { return false }
+                return Int64(size) == expected.size
+            case "folder":
+                guard info.isDirectory == true else { return false }
+                let param = url.appendingPathComponent("sce_sys/param.json")
+                return !FileManager.default.fileExists(atPath: param.path) || (try? String(contentsOf: param, encoding: .utf8).contains(title)) == true
+            default: return false
+            }
+        }
+    }
+
+    public static func check(_ app: MadeApp, fingerprint: RuntimeFingerprint?, supportRoot: URL = AppCheck.supportRoot,
+                             verifySignature: (URL) -> Bool = AppCheck.codesignVerifies) -> AppCheck {
         let url = URL(fileURLWithPath: app.path)
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
             return AppCheck(present: false, signatureOK: nil, gameFound: nil, staleness: .unknown)
         }
-        let env = (try? String(contentsOf: url.appendingPathComponent("Contents/Resources/launch.env"), encoding: .utf8)) ?? ""
-        let paths = gamePaths(launchEnv: env)
-        let found: Bool? = paths.isEmpty ? nil : paths.contains { FileManager.default.fileExists(atPath: $0) }
-        return AppCheck(present: true, signatureOK: verifySignature(url), gameFound: found, staleness: fingerprint.map { app.staleness(against: $0) } ?? .unknown)
+        let contents = url.appendingPathComponent("Contents"), support = supportRoot.appendingPathComponent(app.title)
+        let env = (try? String(contentsOf: contents.appendingPathComponent("Resources/launch.env"), encoding: .utf8)) ?? ""
+        let paths = gamePaths(launchEnv: env, support: support, contents: contents)
+        var found: Bool? = paths.isEmpty ? nil : paths.contains { FileManager.default.fileExists(atPath: $0) }
+        var note: String?
+        if found != true {
+            let identity = Game.read(contents.appendingPathComponent("Resources/game-identity.json"))
+            let saved = Game.read(support.appendingPathComponent("game.json"))
+            if saved?.path != nil || identity?.path != nil || identity?.pkg != nil { found = false }
+            if saved?.matches(app.title, identity: identity) == true || identity?.matches(app.title, identity: nil) == true {
+                found = true; note = "The game files are not where the app first saw them; the app will find them when it starts."
+            }
+        }
+        return AppCheck(present: true, signatureOK: verifySignature(url), gameFound: found, gameNote: note, staleness: fingerprint.map { app.staleness(against: $0) } ?? .unknown)
     }
 
     public static func codesignVerifies(_ url: URL) -> Bool {

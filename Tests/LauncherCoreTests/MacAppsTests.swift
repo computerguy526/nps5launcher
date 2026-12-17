@@ -90,15 +90,37 @@ final class MacAppsTests: XCTestCase {
         XCTAssertEqual(app().staleness(against: RuntimeFingerprint(keelGpu: "aaaaaaaaaaaa")), .current)      // one side known and equal
         XCTAssertFalse(app().staleness(against: RuntimeFingerprint(keelGpu: nil, libnps5Gpu: "bbbbbbbbbbbb", profileSha: nil)).needsRebuild)
     }
-    func testFingerprintHashesTheBundleFiles() throws {
-        let f = try FixtureBundle()
-        try f.write("kyty/build-arm64/keel_gpu.dylib", "lib one")
-        try f.write("nativeps5/games/PPSA00001/game.tsv", "name\tExample Game\n")
-        let a = RuntimeFingerprint.current(bundle: f.bundle, title: "PPSA00001")
-        XCTAssertEqual(a.keelGpu?.count, 12); XCTAssertNil(a.libnps5Gpu); XCTAssertEqual(a.profileSha?.count, 12)
-        try f.write("kyty/build-arm64/keel_gpu.dylib", "lib two")
-        XCTAssertNotEqual(RuntimeFingerprint.current(bundle: f.bundle, title: "PPSA00001").keelGpu, a.keelGpu)
-        XCTAssertEqual(RuntimeFingerprint.current(bundle: f.bundle, title: "PPSA00001").profileSha, a.profileSha)
+    let fingerprint = #"{"ok":true,"title":"PPSA00001","runtime":"keel","libs":{"keel_gpu":"aaaaaaaaaaaa","libnps5_gpu":"bbbbbbbbbbbb"},"profile_sha":"cccccccccccc"}"#
+    func testFingerprintParse() {
+        let log = #"{"ok":true,"profile_sha":"old"}"# + "\nprogress\n" + fingerprint + "\ndone"
+        XCTAssertEqual(RuntimeFingerprint.parse(log), RuntimeFingerprint(keelGpu: "aaaaaaaaaaaa", libnps5Gpu: "bbbbbbbbbbbb", profileSha: "cccccccccccc"))
+        XCTAssertNil(RuntimeFingerprint.parse(log + "\n" + refusal("not_built")))
+        XCTAssertNil(RuntimeFingerprint.parse("noise"))
+    }
+    func testFingerprintFromEngine() throws {
+        let f = try FixtureBundle(), a = app()
+        let engine = try f.write("nativeps5/tools/pack_standalone_app.py", "")
+        func probe(_ output: String) -> RuntimeFingerprint {
+            RuntimeFingerprint.fromEngine(bundle: f.bundle, title: a.title) { args, env, cwd in
+                XCTAssertEqual(args, [engine.path, "--fingerprint", "--json", "--title", a.title])
+                XCTAssertEqual(env, AppMaker.environment(bundle: f.bundle)); XCTAssertEqual(cwd, f.bundle.root)
+                return (0, output)
+            }
+        }
+        XCTAssertEqual(a.staleness(against: probe(fingerprint)), .current)
+        let changed = probe(fingerprint.replacingOccurrences(of: "cccccccccccc", with: "dddddddddddd"))
+        XCTAssertEqual(a.staleness(against: changed), .stale(["the game's settings changed"]))
+    }
+    func testFingerprintFailuresAreUnknown() throws {
+        let f = try FixtureBundle(), a = app()
+        XCTAssertEqual(RuntimeFingerprint.fromEngine(bundle: f.bundle, title: a.title) { _, _, _ in XCTFail("missing engine"); return nil }, RuntimeFingerprint())
+        try f.write("nativeps5/tools/pack_standalone_app.py", "")
+        let replies: [(Int32, String)?] = [nil, (2, "unknown flag"), (1, fingerprint), (0, "garbage"), (0, refusal("not_built"))]
+        for reply in replies {
+            let fp = RuntimeFingerprint.fromEngine(bundle: f.bundle, title: a.title) { _, _, _ in reply }
+            XCTAssertEqual(fp, RuntimeFingerprint()); XCTAssertEqual(a.staleness(against: fp), .unknown)
+            XCTAssertFalse(a.staleness(against: fp).needsRebuild)
+        }
     }
 
     // MARK: settings
@@ -140,19 +162,66 @@ final class MacAppsTests: XCTestCase {
         XCTAssertEqual(AppCheck.gamePaths(launchEnv: "A=1\nPS4_APP_DIR='/g/app0'\nNPS5_PKG=\"/g/x y.pkg\"\nNPS5_GAME=/g/z\n"), ["/g/app0", "/g/x y.pkg", "/g/z"])
         XCTAssertEqual(AppCheck.gamePaths(launchEnv: "OTHER=/x\nNPS5_PKG=\n"), [])
     }
+    func testLaunchEnvRoots() throws {
+        let f = try FixtureBundle()
+        for (key, root) in [("PS4_APP_DIR", "${SUPPORT}"), ("NPS5_APP0_DIR", "${CONTENTS}")] {
+            let a = try makeApp(f, launchEnv: "\(key)=\"\(root)/game/Example Game/app0\"\n")
+            let base = root == "${SUPPORT}" ? f.root.appendingPathComponent(a.title) : URL(fileURLWithPath: a.path).appendingPathComponent("Contents")
+            try f.fm.createDirectory(at: base.appendingPathComponent("game/Example Game/app0"), withIntermediateDirectories: true)
+            let r = AppCheck.check(a, fingerprint: nil, supportRoot: f.root) { _ in true }
+            XCTAssertEqual(r.gameFound, true); XCTAssertNil(r.gameNote)
+        }
+    }
+    let movedNote = "The game files are not where the app first saw them; the app will find them when it starts."
+    func testMovedPackage() throws {
+        let f = try FixtureBundle(), a = try makeApp(f, launchEnv: "NPS5_PKG=\(f.root.path)/old.pkg")
+        func check() -> AppCheck { AppCheck.check(a, fingerprint: nil, supportRoot: f.root) { _ in true } }
+        XCTAssertEqual(check().gameFound, false); XCTAssertNil(check().gameNote)
+        let pkg = try f.write("games/new.pkg", "short")
+        try f.write("\(a.title)/game.json", #"{"format":"nps5appgame/1","kind":"package","title":"\#(a.title)","path":"\#(pkg.path)","size":6}"#)
+        XCTAssertEqual(check().gameFound, false); XCTAssertNil(check().gameNote)
+        try f.write("games/new.pkg", "longer")
+        XCTAssertTrue(check().ok); XCTAssertEqual(check().gameFound, true); XCTAssertEqual(check().gameNote, movedNote)
+        try f.write("old.pkg", "longer")
+        XCTAssertEqual(check().gameFound, true); XCTAssertNil(check().gameNote)
+    }
+    func testPackageIdentity() throws {
+        let f = try FixtureBundle(), a = try makeApp(f, launchEnv: "NPS5_APP0_DIR=${SUPPORT}/game/Example/app0")
+        let identity = URL(fileURLWithPath: a.path).appendingPathComponent("Contents/Resources/game-identity.json")
+        let pkg = try f.write("games/Example.pkg", "abc")
+        try #"{"format":"nps5app/1","kind":"package","title":"\#(a.title)","pkg":"\#(pkg.path)","size":3}"#.write(to: identity, atomically: true, encoding: .utf8)
+        func check() -> AppCheck { AppCheck.check(a, fingerprint: nil, supportRoot: f.root) { _ in true } }
+        XCTAssertEqual(check().gameNote, movedNote)
+        try f.write("games/Example.pkg", "abcd")
+        try f.write("\(a.title)/game.json", #"{"format":"nps5appgame/1","kind":"package","path":"\#(pkg.path)","size":4}"#)
+        XCTAssertEqual(check().gameFound, false); XCTAssertNil(check().gameNote)
+    }
+    func testFolderIdentity() throws {
+        let f = try FixtureBundle(), a = try makeApp(f, launchEnv: "NPS5_APP0_DIR=${SUPPORT}/game/Example/app0")
+        let identity = URL(fileURLWithPath: a.path).appendingPathComponent("Contents/Resources/game-identity.json")
+        try #"{"format":"nps5app/1","kind":"folder","title":"\#(a.title)","path":"\#(f.root.path)/games/dump"}"#.write(to: identity, atomically: true, encoding: .utf8)
+        func check() -> AppCheck { AppCheck.check(a, fingerprint: nil, supportRoot: f.root) { _ in true } }
+        XCTAssertEqual(check().gameFound, false)
+        try f.mkdir("games/dump")
+        XCTAssertEqual(check().gameNote, movedNote)
+        try f.dump("games/dump", titleID: "PPSA99999")
+        XCTAssertEqual(check().gameFound, false)
+        try f.dump("games/dump", titleID: a.title)
+        XCTAssertEqual(check().gameFound, true); XCTAssertEqual(check().gameNote, movedNote)
+    }
     func testAppCheckStates() throws {
         let f = try FixtureBundle(); let game = f.root.appendingPathComponent("games/Game.pkg"); try "x".write(to: game, atomically: true, encoding: .utf8)
         let good = try makeApp(f, launchEnv: "NPS5_PKG=\(game.path)\n")
-        let r = AppCheck.check(good, fingerprint: nil, verifySignature: { _ in true })
+        let r = AppCheck.check(good, fingerprint: nil, supportRoot: f.root, verifySignature: { _ in true })
         XCTAssertTrue(r.present); XCTAssertEqual(r.signatureOK, true); XCTAssertEqual(r.gameFound, true); XCTAssertTrue(r.ok)
-        XCTAssertFalse(AppCheck.check(good, fingerprint: nil, verifySignature: { _ in false }).ok)
+        XCTAssertFalse(AppCheck.check(good, fingerprint: nil, supportRoot: f.root, verifySignature: { _ in false }).ok)
         let lost = try makeApp(f, name: "Lost.app", launchEnv: "NPS5_PKG=/nowhere/Game.pkg\n")
-        XCTAssertEqual(AppCheck.check(lost, fingerprint: nil, verifySignature: { _ in true }).gameFound, false)
-        XCTAssertFalse(AppCheck.check(lost, fingerprint: nil, verifySignature: { _ in true }).ok)
+        XCTAssertEqual(AppCheck.check(lost, fingerprint: nil, supportRoot: f.root, verifySignature: { _ in true }).gameFound, false)
+        XCTAssertFalse(AppCheck.check(lost, fingerprint: nil, supportRoot: f.root, verifySignature: { _ in true }).ok)
         let bare = try makeApp(f, name: "Bare.app", launchEnv: nil)
-        XCTAssertNil(AppCheck.check(bare, fingerprint: nil, verifySignature: { _ in true }).gameFound)
+        XCTAssertNil(AppCheck.check(bare, fingerprint: nil, supportRoot: f.root, verifySignature: { _ in true }).gameFound)
         var gone = good; gone.path = "/nowhere/x.app"
-        let g = AppCheck.check(gone, fingerprint: nil, verifySignature: { _ in true })
+        let g = AppCheck.check(gone, fingerprint: nil, supportRoot: f.root, verifySignature: { _ in true })
         XCTAssertFalse(g.present); XCTAssertFalse(g.ok)
     }
     func testDoctorHasALinePerMadeApp() throws {
@@ -170,9 +239,16 @@ final class MacAppsTests: XCTestCase {
         XCTAssertEqual(line(report([a]))?.status, .ok)
         XCTAssertEqual(line(report([a], sig: false))?.status, .problem)
         var gone = a; gone.path = "/nowhere/x.app"; XCTAssertEqual(line(report([gone]))?.status, .problem)
+        try f.write("nativeps5/tools/pack_standalone_app.py", "print('\(fingerprint)')")
         a.profileSha = "stale-sha"; XCTAssertEqual(line(report([a]))?.status, .warn)
         XCTAssertTrue(line(report([a]))!.detail.contains("Rebuild app"))
-        try? FileManager.default.removeItem(at: game)
+        let moved = try makeApp(f, name: "Moved.app", launchEnv: "NPS5_PKG=\(f.root.path)/old.pkg")
+        let support = home.appendingPathComponent("Library/Application Support/nativeps5/\(a.title)")
+        try f.fm.createDirectory(at: support, withIntermediateDirectories: true)
+        try #"{"format":"nps5appgame/1","kind":"package","path":"\#(game.path)","size":1}"#.write(to: support.appendingPathComponent("game.json"), atomically: true, encoding: .utf8)
+        let item = try XCTUnwrap(line(report([moved])))
+        XCTAssertEqual(item.status, .ok); XCTAssertTrue(item.detail.contains(movedNote))
+        try f.fm.removeItem(at: game)
         XCTAssertEqual(line(report([try makeApp(f, name: "B.app", launchEnv: "NPS5_PKG=\(game.path)\n")]))?.status, .warn)
     }
 }

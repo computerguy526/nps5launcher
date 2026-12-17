@@ -235,12 +235,14 @@ public enum Doctor {
         // Mac apps made by "Make Mac app": present, signature OK, game found, up to date
         for a in c.madeApps {
             let b = PlayBundle(root: URL(fileURLWithPath: (a.bundle as NSString).expandingTildeInPath))
-            let r = AppCheck.check(a, fingerprint: b.exists ? RuntimeFingerprint.current(bundle: b, title: a.title) : nil, verifySignature: c.verifySignature)
+            let r = AppCheck.check(a, fingerprint: b.exists ? RuntimeFingerprint.fromEngine(bundle: b, title: a.title) : nil,
+                                   supportRoot: c.home.appendingPathComponent("Library/Application Support/nativeps5"), verifySignature: c.verifySignature)
             let id = "app-\(a.title)", title = "Mac app: \(a.name)", where_ = tilde(a.path, home: c.home)
             if !r.present { add(id, title, .problem, "The app is gone from \(where_). Make it again from the game's page (Make Mac app).") }
             else if r.signatureOK != true { add(id, title, .problem, "The app at \(where_) has a damaged signature, so macOS may refuse to open it. Make it again (Rebuild app).") }
             else if r.gameFound == false { add(id, title, .warn, "The app at \(where_) is fine, but the game files it points at were not found (a drive that is not connected, or the game was moved). Connect the drive, or make the app again.") }
             else if r.staleness.needsRebuild { add(id, title, .warn, "The app at \(where_) works, but was made from an older nativeps5 (\(r.staleness.reasons.joined(separator: ", "))). Press Rebuild app on the game's page.") }
+            else if let note = r.gameNote { add(id, title, .ok, "The app at \(where_) is there and signed. \(note)") }
             else { add(id, title, .ok, "The app at \(where_) is there, signed, and finds its game.") }
         }
         let mode = kit ? "v1.5 compare kit" : "v2.0"
