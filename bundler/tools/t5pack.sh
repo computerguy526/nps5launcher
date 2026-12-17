@@ -155,7 +155,7 @@ X
   fi
   { [ -e "$BD/nps5-v20rc/.PRIVATE-SAVES" ] || [ -d "$BD/nps5-v20rc/saves" ] || grep -q '^+saves' "$BD/nps5-v20rc/VERSION.txt"; } && die "the assembled bundle is a +saves bundle (private): never packed"
   # a bundle that was played from, or carries packs (nps5-pack-*.zip from ./play --pack), holds game content: never packed (public/T5 bundles come from a fresh assembly)
-  { ls "$BD"/nps5-v20rc/out/packs/nps5-pack-*.zip >/dev/null 2>&1 || ls -d "$BD"/nps5-v20rc/scratch/apps/*.app >/dev/null 2>&1 || ls -d "$BD"/nps5-v20rc/scratch/game/*/app0 >/dev/null 2>&1; } && die "the bundle holds built games or nps5-pack zips (scratch/apps, scratch/game, out/packs): private game content, never packed"
+  { ls "$BD"/nps5-v20rc/out/packs/nps5-pack-*.zip >/dev/null 2>&1 || ls -d "$BD"/nps5-v20rc/out/*.app "$BD"/nps5-v20rc/*.app >/dev/null 2>&1 || ls -d "$BD"/nps5-v20rc/scratch/apps/*.app >/dev/null 2>&1 || ls -d "$BD"/nps5-v20rc/scratch/game/*/app0 >/dev/null 2>&1; } && die "the bundle holds built games, game apps or nps5-pack zips (scratch/apps, scratch/game, out/packs): private game content, never packed"
   grep -q "^nps5 $NP " "$BD/nps5-v20rc/VERSION.txt" || die "the assembled bundle is not nps5 $NP (VERSION.txt: $(grep '^nps5 ' "$BD/nps5-v20rc/VERSION.txt")); run without --reuse"
   # dumps that already live on the T5: a pointer (path relative to the volume root) goes into games/; ./play finds it on whichever volume is mounted
   rm -f "$BD/nps5-v20rc/games/dump-location.txt"

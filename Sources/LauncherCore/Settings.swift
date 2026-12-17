@@ -46,7 +46,7 @@ public struct LauncherSettings: Codable, Equatable {
     public static let currentSchema = 1
     public static let defaultBundlePath = "~/nativeps5-v2.0"
     /// The top-level keys this build reads and writes; docs/settings.schema.json must list the same (LauncherSettingsTests checks it).
-    public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games", "searchLocations", "searchOff", "showHomebrew", "hiddenTitles", "hiddenPaths", "showHidden"]
+    public static let knownKeys: Set<String> = ["schema", "bundles", "selectedBundle", "showMissing", "games", "searchLocations", "searchOff", "showHomebrew", "hiddenTitles", "hiddenPaths", "showHidden", "madeApps"]
     public static let knownGameKeys: Set<String> = ["game", "dlc", "cover", "launchMode", "launchDisplay", "launchDisplayName", "launchPercent", "launchAsk"]
     public static let knownBundleKeys: Set<String> = ["path", "label"]
 
@@ -61,10 +61,11 @@ public struct LauncherSettings: Codable, Equatable {
     public var hiddenTitles: [String] = []             // title ids the player hid ("Hide from library")
     public var hiddenPaths: [String] = []              // folders (path prefixes) the player hid: everything found under them is left out
     public var showHidden: Bool = false                // show the hidden ones anyway (Settings > "Show hidden games")
+    public var madeApps: [MadeApp] = []                // the Mac apps "Make Mac app" made (path, the libs and profile they were made from)
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case schema, bundles, selectedBundle, showMissing, games, searchLocations, searchOff, showHomebrew, hiddenTitles, hiddenPaths, showHidden }
+    enum CodingKeys: String, CodingKey { case schema, bundles, selectedBundle, showMissing, games, searchLocations, searchOff, showHomebrew, hiddenTitles, hiddenPaths, showHidden, madeApps }
     public init(from d: Decoder) throws {   // every field optional: an older or hand-written file still loads
         let c = try d.container(keyedBy: CodingKeys.self)
         schema = (try? c.decodeIfPresent(Int.self, forKey: .schema)) ?? Self.currentSchema
@@ -79,11 +80,17 @@ public struct LauncherSettings: Codable, Equatable {
         hiddenTitles = (try? c.decodeIfPresent([String].self, forKey: .hiddenTitles)) ?? []
         hiddenPaths = (try? c.decodeIfPresent([String].self, forKey: .hiddenPaths)) ?? []
         showHidden = (try? c.decodeIfPresent(Bool.self, forKey: .showHidden)) ?? false
+        madeApps = (try? c.decodeIfPresent([MadeApp].self, forKey: .madeApps)) ?? []
     }
 
     public var currentBundle: BundleRef {
         bundles.first { $0.path == selectedBundle } ?? bundles[0]
     }
+
+    /// Remember a made app (one per bundle + title: a new one replaces the old).
+    public mutating func remember(_ app: MadeApp) { madeApps.removeAll { $0.id == app.id }; madeApps.append(app) }
+    public mutating func forget(app id: String) { madeApps.removeAll { $0.id == id } }
+    public func madeApp(bundle: BundleRef, title: String) -> MadeApp? { madeApps.first { $0.id == "\(bundle.path)|\(title)" } }
 
     public func override(bundle: BundleRef, title: String) -> GameOverride {
         games["\(bundle.path)|\(title)"] ?? games[title] ?? GameOverride()

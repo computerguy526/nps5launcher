@@ -24,6 +24,7 @@ struct DetailPanel: View {
                     facts
                 }
                 playButton
+                macApp
                 actions
                 Divider().overlay(Theme.line)
                 BuildsSection(model: model, title: title)
@@ -90,6 +91,35 @@ struct DetailPanel: View {
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in longPressed = true })
             .disabled(!model.canStart || !title.playable)
             .help(model.busyPID.map { "Another ./play is running (pid \($0))" } ?? "Play (Return, or A / Cross on a controller). Option-click or hold to choose the display again.")
+        }
+    }
+
+    /// "Make Mac app" next to Play's row: a normal Mac app of this game; "Rebuild app" when the bundle's runtime or the game's profile moved on.
+    @ViewBuilder private var macApp: some View {
+        let made = model.madeApp(title.id)
+        let exists = made != nil && !model.appMissing.contains(title.id)
+        let stale = exists && (model.appState[title.id]?.needsRebuild ?? false)
+        let why = AppMaker.disabledReason(built: title.built, shaders: title.shaders, hasGame: title.gameLocation != nil,
+                                          hasEngine: FileManager.default.fileExists(atPath: AppMaker.engineURL(model.bundle).path), busy: !model.canStart)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { model.makeApp(title.id) } label: {
+                    Label(stale ? "Rebuild app" : (exists ? "Make Mac app again" : "Make Mac app"), systemImage: "app.badge")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered).controlSize(.large).disabled(why != nil)
+                .help(why ?? "Make this game a normal Mac app (about a minute). It points at your game files; nothing of the game is copied into it.")
+                if exists, let m = made {
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: m.path)]) } label: { Label("Show in Finder", systemImage: "folder") }
+                        .buttonStyle(.bordered).controlSize(.large)
+                    Button { model.addToDock(URL(fileURLWithPath: m.path)) } label: { Label("Add to Dock", systemImage: "dock.rectangle") }
+                        .buttonStyle(.bordered).controlSize(.large)
+                }
+            }
+            if let why { Text(why).font(.caption).foregroundStyle(Theme.text2) }
+            else if let m = made, !exists { Text("The app was moved or deleted (\((m.path as NSString).abbreviatingWithTildeInPath)). Make it again.").font(.caption).foregroundStyle(Theme.first) }
+            else if stale { Text("This Mac app was made from an older nativeps5 (\(model.appState[title.id]?.reasons.joined(separator: ", ") ?? "")). Press Rebuild app.").font(.caption).foregroundStyle(Theme.first) }
+            if let h = model.dockHint { Text(h).font(.caption).foregroundStyle(Theme.text2) }
         }
     }
 
@@ -196,8 +226,16 @@ struct JobBar: View {
                 HStack(spacing: 12) {
                     Image(systemName: PlayExit.isFailure(r.code) ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(PlayExit.isFailure(r.code) ? Theme.danger : Theme.ready)
-                    Text("\(r.titleName) · \(r.message)").foregroundStyle(Theme.text).lineLimit(2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(r.titleName) · \(r.message)").foregroundStyle(Theme.text).lineLimit(3)
+                        ForEach(r.warnings, id: \.self) { Text($0).font(.caption).foregroundStyle(Theme.text2) }
+                        if r.appPath != nil, let h = model.dockHint { Text(h).font(.caption).foregroundStyle(Theme.text2) }
+                    }
                     Spacer()
+                    if let a = r.appPath {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([a]) }
+                        Button("Add to Dock") { model.addToDock(a) }
+                    }
                     Button("Open log") { NSWorkspace.shared.activateFileViewerSelecting([r.log]) }
                     Button { model.result = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
                 }

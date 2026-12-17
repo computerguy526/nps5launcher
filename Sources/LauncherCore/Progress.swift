@@ -13,7 +13,7 @@
 import Foundation
 
 public enum JobPhase: String, Equatable {
-    case starting, translating, consoleVars, preparing, playing, packing, unpacking, exporting, finished
+    case starting, translating, consoleVars, preparing, playing, packing, unpacking, exporting, makingApp, finished
     public var label: String {
         switch self {
         case .starting: return "Starting…"
@@ -24,6 +24,7 @@ public enum JobPhase: String, Equatable {
         case .packing: return "Packing"
         case .unpacking: return "Installing pack"
         case .exporting: return "Exporting save"
+        case .makingApp: return "Making the app"
         case .finished: return "Finished"
         }
     }
@@ -91,6 +92,9 @@ public struct ProgressParser {
         if let p = g(5), p <= 100 { return p / 100 }
         return nil
     }
+
+    /// A job that does not print play's banners (the app maker) names its phase itself.
+    public mutating func begin(_ p: JobPhase, now: Date = Date()) { phase = p; phaseStart = now; fraction = nil; toolSeconds = nil }
 
     public mutating func finish() { phase = .finished; fraction = nil }
 

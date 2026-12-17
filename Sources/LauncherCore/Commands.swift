@@ -2,7 +2,7 @@
 import Foundation
 
 public enum PlayAction: Equatable {
-    case play, buildOnly, prepareOnly, pack, exportSave, unpack(URL)
+    case play, buildOnly, prepareOnly, pack, exportSave, unpack(URL), makeApp
     public var label: String {
         switch self {
         case .play: return "Play"
@@ -11,6 +11,7 @@ public enum PlayAction: Equatable {
         case .pack: return "Pack"
         case .exportSave: return "Export save"
         case .unpack: return "Install pack"
+        case .makeApp: return "Make Mac app"
         }
     }
     /// Actions that start the game (and its warm-up window).

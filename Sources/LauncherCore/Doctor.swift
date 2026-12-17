@@ -66,15 +66,19 @@ public struct DoctorContext {
     public var bundles: [URL]          // candidates in order: the player's bundles, then ~/nativeps5-v2.0
     public var volumes: URL
     public var compat: Compat
-    public init(home: URL, env: [String: String], bundles: [URL], volumes: URL = URL(fileURLWithPath: "/Volumes"), compat: Compat = .current) {
+    public var madeApps: [MadeApp]     // the Mac apps the launcher made (settings.json "madeApps"): one line each
+    public var verifySignature: (URL) -> Bool
+    public init(home: URL, env: [String: String], bundles: [URL], volumes: URL = URL(fileURLWithPath: "/Volumes"), compat: Compat = .current,
+                madeApps: [MadeApp] = [], verifySignature: @escaping (URL) -> Bool = AppCheck.codesignVerifies) {
         self.home = home; self.env = env; self.bundles = bundles; self.volumes = volumes; self.compat = compat
+        self.madeApps = madeApps; self.verifySignature = verifySignature
     }
     /// The real thing: HOME and the environment as they are, settings' bundles first.
     public static func live(extraBundles: [URL] = []) -> DoctorContext {
         let env = ProcessInfo.processInfo.environment
         let home = URL(fileURLWithPath: env["HOME"] ?? NSHomeDirectory())
         let dflt = home.appendingPathComponent("nativeps5-v2.0")
-        return DoctorContext(home: home, env: env, bundles: extraBundles + [dflt])
+        return DoctorContext(home: home, env: env, bundles: extraBundles + [dflt], madeApps: LauncherSettings.load(from: LauncherPaths.settingsFile).madeApps)
     }
 }
 
@@ -227,6 +231,17 @@ public enum Doctor {
                 fixes: [DoctorFix(label: "Choose the folder…", kind: .chooseBundle, hint: "The folder that contains the file named play.")])
             add("compat", "Right version", .skipped, "Checked once nativeps5 is found.")
             add("games", "Your game files", .skipped, "Checked once nativeps5 is found.")
+        }
+        // Mac apps made by "Make Mac app": present, signature OK, game found, up to date
+        for a in c.madeApps {
+            let b = PlayBundle(root: URL(fileURLWithPath: (a.bundle as NSString).expandingTildeInPath))
+            let r = AppCheck.check(a, fingerprint: b.exists ? RuntimeFingerprint.current(bundle: b, title: a.title) : nil, verifySignature: c.verifySignature)
+            let id = "app-\(a.title)", title = "Mac app: \(a.name)", where_ = tilde(a.path, home: c.home)
+            if !r.present { add(id, title, .problem, "The app is gone from \(where_). Make it again from the game's page (Make Mac app).") }
+            else if r.signatureOK != true { add(id, title, .problem, "The app at \(where_) has a damaged signature, so macOS may refuse to open it. Make it again (Rebuild app).") }
+            else if r.gameFound == false { add(id, title, .warn, "The app at \(where_) is fine, but the game files it points at were not found (a drive that is not connected, or the game was moved). Connect the drive, or make the app again.") }
+            else if r.staleness.needsRebuild { add(id, title, .warn, "The app at \(where_) works, but was made from an older nativeps5 (\(r.staleness.reasons.joined(separator: ", "))). Press Rebuild app on the game's page.") }
+            else { add(id, title, .ok, "The app at \(where_) is there, signed, and finds its game.") }
         }
         let mode = kit ? "v1.5 compare kit" : "v2.0"
         return DoctorReport(items: items, mode: mode, bundlePath: bundle?.root.path, compat: c.compat.summary)

@@ -34,7 +34,7 @@ final class CompatTests: XCTestCase {
     }
     func testCompatRecordAndVersionFile() throws {
         let c = Compat.current
-        XCTAssertEqual(c.launcherVersion, "1.0.0")
+        XCTAssertEqual(c.launcherVersion, "1.1.0")
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("VERSION")).trimmingCharacters(in: .whitespacesAndNewlines), c.launcherVersion)
         let back = try JSONDecoder().decode(Compat.self, from: Data(c.json.utf8))

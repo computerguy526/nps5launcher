@@ -13,6 +13,10 @@
     "hiddenTitles": {"description": "Title ids the player hid (\"Hide from library\"). Hidden titles are left out of the library, the scan results and \"Found elsewhere\" unless showHidden is true.", "type": "array", "items": {"type": "string"}},
     "hiddenPaths": {"description": "Folders (path prefixes, may start with ~) the player hid: anything found at or under them is left out like a hidden title.", "type": "array", "items": {"type": "string"}},
     "showHidden": {"description": "Show hidden titles and paths anyway (Settings > Show hidden games). Default false.", "type": "boolean"},
+    "madeApps": {"description": "The Mac apps \"Make Mac app\" made: where each is, the bundle and game it came from, and the runtime libs (sha12) and profile (sha12) the engine reported, so the launcher can mark it \"rebuild app\" when they change.", "type": "array",
+                 "items": {"type": "object", "required": ["title", "name", "path", "bundle"], "properties": {
+                   "title": {"type": "string"}, "name": {"type": "string"}, "path": {"type": "string"}, "bundle": {"type": "string"}, "runtime": {"type": "string"},
+                   "keelGpu": {"type": "string"}, "libnps5Gpu": {"type": "string"}, "profileSha": {"type": "string"}, "made": {"description": "When it was made: seconds since 2001-01-01 (Swift Date).", "type": "number"}}}},
     "showMissing": {"description": "Show games whose files are not found (Not installed). Default true.", "type": "boolean"},
     "searchLocations": {"description": "Folders the player added to the search for older builds, packs and game files (Settings > Search locations). The automatic roots (mounted drives, ~/nativeps5*, ~/Applications, /Applications, ~/Downloads, ~/Desktop, /Users/Shared) are not listed.", "type": "array",
                         "items": {"type": "object", "required": ["path"], "properties": {

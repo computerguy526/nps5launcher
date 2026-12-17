@@ -53,7 +53,7 @@ public struct Compat: Codable, Equatable {
     public var bundleIds: [String]      // first 16 hex of shasum(VERSION.txt): the id `play --pack` stamps on packs
 
     /// The one record. v2.0 rel20b = the bundle nps5-v20rel-43c1afa-7d1268de-rel20b-pk1 (VERSION.txt shasum 10e19400f60ea025).
-    public static let current = Compat(product: "nps5launcher", launcherVersion: "1.0.0", baseName: "nativeps5",
+    public static let current = Compat(product: "nps5launcher", launcherVersion: "1.1.0", baseName: "nativeps5",
                                        baseMin: "v2.0 rel20b", baseMax: "v2.0 rel20b", bundleIds: ["10e19400f60ea025"])
 
     public var min: BaseVersion { BaseVersion.parse(baseMin) ?? BaseVersion(0, 0) }

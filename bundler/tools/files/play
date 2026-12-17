@@ -9,6 +9,8 @@
 #   ./play --pack GAME|ALL [--to DIR]   after GAME is built here: one zip per game (default out/packs/) with the translated app + the unpacked game folder
 #                                  (everything but the .pkg and the shader caches); another Mac then skips the translation:  ./play --unpack FILE.zip [--force]
 #                                  PRIVATE: it holds your game's content (never publish or put it in a repo)
+#   ./play --app GAME|ALL [--to DIR]    after GAME is built and prepared here: make it a normal Mac app (default folder ~/Applications/nativeps5/), never inside this bundle
+#                                  --app: a game app for this Mac.   --pack: carry a built game to your other Mac.
 # First start: translates your game on this Mac (15-40 min, depending on the Mac), prepares the shader cache, then plays. Later starts go straight to the game.
 # Self-locating: nothing here names a path outside this folder. Only Apple's Command Line Tools (xcode-select --install) are needed from outside.
 # Exit codes: 0 ok | 2 usage | 3 this Mac cannot run it (Intel, Rosetta, Command Line Tools, quarantine, folder damaged) | 4 no game found
@@ -26,16 +28,17 @@ fail(){ local rc=$1; shift; say "play: $*" >&2; exit "$rc"; }
 title_name(){ sed -n 's/^name	//p' "nativeps5/games/$1/game.tsv" 2>/dev/null | head -1; }
 EXPORT=0; USEB=0; DLC=""; UECVAR=""; MODE=play; PACKTO=""; FORCE=0; UNPACKSRC=""
 WORD="${1:-}"
-case "$WORD" in -h|--help) sed -n 2,16p "$0" | cut -c3-; exit 0;; "") sed -n 2,16p "$0" | cut -c3-; exit 2;;
+case "$WORD" in -h|--help) sed -n 2,18p "$0" | cut -c3-; exit 0;; "") sed -n 2,18p "$0" | cut -c3-; exit 2;;
   --list) for g in nativeps5/games/PPSA*/game.tsv; do i=$(basename "$(dirname "$g")"); n=$(title_name "$i"); [ -n "$n" ] && printf '%s  %s\n' "$i" "$n"; done; exit 0;;
   --saves) n=0; for s in saves/PPSA*/SOURCE.txt; do [ -f "$s" ] || continue; i=$(basename "$(dirname "$s")"); n=$((n+1))
       printf '%s  %s  save of %s  (%s)\n' "$i" "$(title_name "$i")" "$(sed -n 's/^last written: //p' "$s")" "$(sed -n 's/^tree sha256: /sha /p' "$s")"; done
     [ $n = 0 ] && say "this bundle carries no saves (only a +saves bundle does; your own start from a new game)"; exit 0;;
   --pack) MODE=pack; shift; WORD="${1:-}"; [ -n "$WORD" ] || { say "play: --pack needs a game or ALL (./play --pack SPARTA)" >&2; exit 2; };;
+  --app) MODE=app; shift; WORD="${1:-}"; [ -n "$WORD" ] || { say "play: --app needs a game or ALL (./play --app ASTRO)" >&2; exit 2; };;
   --unpack) MODE=unpack; shift; UNPACKSRC="${1:-}"; [ -n "$UNPACKSRC" ] || { say "play: --unpack needs the pack zip (./play --unpack out/packs/nps5-pack-PPSA28997.zip)" >&2; exit 2; }; WORD="";;
   --export-save) EXPORT=1; shift; WORD="${1:-}"; [ -n "$WORD" ] || { say "play: --export-save needs a game (./play --export-save ASTRO)" >&2; exit 2; };; esac
 case "$(printf '%s' "$WORD" | tr '[:lower:]' '[:upper:]')" in
-  ALL) [ "$MODE" = pack ] || fail 2 "unknown game 'ALL' (only ./play --pack ALL takes it)"; T=ALL;;
+  ALL) [ "$MODE" = pack ] || [ "$MODE" = app ] || fail 2 "unknown game 'ALL' (only ./play --pack ALL and ./play --app ALL take it)"; T=ALL;;
   "") [ "$MODE" = unpack ] || fail 2 "no game given"; T=UNPACK;;
   ASTRO|ASTROBOT) T=PPSA21567;; PLAYROOM) T=PPSA01325;; SPARTA) T=PPSA28997;; RAYMAN) T=PPSA34056;; SHINOBI) T=PPSA19461;; SAROS) T=PPSA07631;; CRONOS) T=PPSA24096;;
   PPSA[0-9][0-9][0-9][0-9][0-9]) T=$(printf '%s' "$WORD" | tr '[:lower:]' '[:upper:]');;
@@ -169,6 +172,48 @@ PYX
     say "packing $an ($t) -> $z"
     ( cd "$HERE" && printf '%s\n' "${files[@]}" | zip -q -1 -ry "$z.part" -@ -x '*/build/*.o' '*/build/*.s' '*/build/*.c' '*/build/native' '*/build/native_*' '*/build/runtime/*' ) && ( cd "$st" && zip -q -0 "$z.part" pack.json PACK-PRIVATE.txt ) && mv -f "$z.part" "$z" || { rm -rf "$st" "$z.part"; say "pack: zip failed (disk full?)" >&2; return 1; }
     rm -rf "$st"; say "packed: $z ($(du -h "$z" | cut -f1)); next Mac: ./play --unpack <this zip>, put $([ "$ps" = package ] && echo "${pn:-the .pkg}" || echo "the dump folder") into games/, then ./play ${an:-$t}"; }
+  if [ $MODE = app ]; then
+    # --app: a normal Mac app of a game that is built + prepared on this Mac. The engine (nativeps5 tools/pack_standalone_app.py) makes it; this only
+    # calls it and prints the result in plain words. The output never goes inside this bundle (t5pack/--pack must keep finding it clean).
+    ENGINE="${PLAY_APP_ENGINE:-$HERE/nativeps5/tools/pack_standalone_app.py}"
+    [ "$ROOT_STABLE" = 1 ] || [ $FORCE = 1 ] || fail 3 "this bundle runs from $HERE, not from the stable path $ROOTLINK, so its apps would only work from here. Close the other ./play, start this one once, then make the app. (--force makes it anyway)"
+    if [ -n "$PACKTO" ]; then case "$PACKTO" in /*) ;; *) PACKTO="$ORIG_PWD/$PACKTO";; esac
+      mkdir -p "$PACKTO" 2>/dev/null || fail 5 "app: cannot write $PACKTO"
+      tp="$(cd "$PACKTO" && pwd -P)"; hp="$(cd "$HERE" && pwd -P)"
+      case "$tp/" in "$hp/"*) fail 2 "app: --to $PACKTO is inside this bundle; apps hold your game and must stay out of it (choose another folder)";; esac; fi
+    app_one(){ local t="$1" an g mk d out last rc cmd
+      an=$(title_name "$t"); [ -n "$an" ] || { say "app: this bundle has no profile for $t" >&2; return 1; }
+      mk="$NPS5_SCRATCH/apps/.$t.built"
+      [ -f "$mk" ] || { say "app: $an ($t) is not built on this Mac yet: ./play $an --build-only first" >&2; return 1; }
+      g="$GAME"
+      if [ -z "$g" ]; then for d in games/*"$t"*.pkg games/"$t"/ games/*"$t"*/; do [ -e "$d" ] && case "$d" in games/DLC*) ;; *) g="${d%/}"; break;; esac; done; fi
+      if [ -z "$g" ]; then for d in games/*.pkg games/*/; do [ -e "$d" ] || continue; case "$d" in games/DLC*|games/*PPSA[0-9]*) continue;; esac
+        NPS5_SCRATCH="$HERE/scratch" nativeps5/scripts/nps5 gamesrc "$t" "${d%/}" > /dev/null 2>&1 < /dev/null && { g="${d%/}"; break; }; done; fi
+      [ -n "$g" ] || { say "app: the game files of $an were not found: put the .pkg into $HERE/games/ (or --game PATH)" >&2; return 1; }
+      cmd=(python3 "$ENGINE" "$g" --title "$t" --json); [ -n "$PACKTO" ] && cmd+=(--to "$PACKTO")
+      if [ $DRY = 1 ]; then say "DRY RUN: would run: ${cmd[*]}"; return 0; fi
+      [ -f "$ENGINE" ] || { say "app: this bundle has no app maker (missing $ENGINE); update the bundle" >&2; return 1; }
+      out=$("${cmd[@]}" < /dev/null); rc=$?; last=$(printf '%s\n' "$out" | tail -1)
+      python3 -I - "$last" "$rc" "$an" <<'PYX'
+import json, sys
+last, rc, an = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+try:
+    d = json.loads(last)
+except Exception:
+    print("app: the app maker gave no answer I can read (exit %d) for %s" % (rc, an), file=sys.stderr); sys.exit(1)
+if d.get("ok") is True and rc == 0:
+    print("app: %s -> %s" % (d.get("name") or an, d.get("app", "")))
+    for w in d.get("warnings") or []: print("app: note: %s" % w)
+    sys.exit(0)
+print("app: %s: %s" % (an, d.get("message") or d.get("error") or "the app maker refused"), file=sys.stderr); sys.exit(1)
+PYX
+    }
+    rca=0
+    if [ "$T" = ALL ]; then n=0; for m in "$NPS5_SCRATCH"/apps/.PPSA*.built; do [ -f "$m" ] || continue; i=$(basename "$m" .built); i="${i#.}"; n=$((n+1)); app_one "$i" || rca=1; done
+      [ $n = 0 ] && { say "app: no game is built on this Mac yet" >&2; rca=1; }
+    else app_one "$T" || rca=1; fi
+    exit $rca
+  fi
   if [ $MODE = pack ]; then
     [ "$ROOT_STABLE" = 1 ] || [ $FORCE = 1 ] || fail 3 "this bundle runs from $HERE, not from the stable path $ROOTLINK (another bundle on this Mac holds it, or it is not writable), so its apps would only work from here. Close the other ./play, start this one once, then pack. (--force packs anyway)"
     rcp=0

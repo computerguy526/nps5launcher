@@ -19,6 +19,8 @@ struct JobResult: Identifiable {
     let code: Int32
     let message: String
     let log: URL
+    var appPath: URL? = nil          // Make Mac app: the app that was made (Show in Finder / Add to Dock)
+    var warnings: [String] = []
 }
 
 /// The "where and how" sheet that Play opens when nothing is saved for the game (or it is asked every time).
@@ -61,6 +63,9 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var scanProgress = ""
     @Published var notice: String?          // a one-line answer to an action in the Builds & sources section
     @Published var tick = Date()           // drives elapsed-time labels
+    @Published private(set) var appState: [String: AppStaleness] = [:]   // made apps of this bundle by title: current / stale ("Rebuild app") / unknown
+    @Published private(set) var appMissing = Set<String>()                // titles whose made app is no longer on disk
+    @Published var dockHint: String?        // the one line after "Add to Dock" (the player drags the app)
     var columns = 4                        // set by the grid from its width (keyboard / pad move by real rows)
 
     private let settingsURL: URL
@@ -157,6 +162,7 @@ final class LibraryModel: ObservableObject {
         art = arts
         bundleOK = ok
         compat = ok ? Compat.current.check(bundle: bundle.root) : nil
+        refreshApps()
         loading = false
         if selection == nil || !titles.contains(where: { $0.id == selection }) { selection = visibleTitles.first?.id }
         Log.write("bundle \(bundle.root.path): \(ok ? "\(titles.count) titles (\(titles.filter { $0.state != .notInstalled }.count) installed, \(titles.filter(\.built).count) built)" : "no ./play here"); pack \(caps.pack ? "yes" : "no")")
@@ -283,6 +289,67 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    /// "Make Mac app": the engine (tools/pack_standalone_app.py of this bundle) with --json, in the bundle's own PATH/NPS5_ROOT, as a job with the same progress card.
+    func makeApp(_ id: String) {
+        guard canStart, let t = titles.first(where: { $0.id == id }) else { NSSound.beep(); return }
+        let b = bundle
+        guard let game = t.gameLocation, FileManager.default.fileExists(atPath: AppMaker.engineURL(b).path) else { NSSound.beep(); return }
+        let log = LauncherPaths.logs.appendingPathComponent("\(id)-app.log")
+        let args = AppMaker.arguments(bundle: b, title: id, game: game)
+        let header = "# NPS5 Launcher \(ISO8601DateFormatter().string(from: Date())): Make Mac app\n# \(CommandBuilder.shellLine(["/usr/bin/python3"] + args))"
+        do {
+            let p = try PlayProcess(executable: "/usr/bin/python3", args: args, cwd: b.root, log: log, header: header, environment: AppMaker.environment(bundle: b)) { [weak self] code in
+                self?.finished(code)
+            }
+            var parser = ProgressParser(); parser.begin(.makingApp)
+            job = Job(titleID: id, titleName: t.name, action: .makeApp, process: p, parser: parser)
+            result = nil; dockHint = nil
+            Log.write("started Make Mac app \(id) pid \(p.pid), log \(log.path)")
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.poll() } }
+        } catch {
+            result = JobResult(titleName: t.name, action: .makeApp, code: -1, message: error.localizedDescription, log: log)
+        }
+    }
+
+    private func finishedMakeApp(_ j: Job, code: Int32) {
+        let text = (try? String(contentsOf: j.process.log, encoding: .utf8)) ?? ""
+        let ref = bundleRef
+        var r = JobResult(titleName: j.titleName, action: .makeApp, code: code, message: "", log: j.process.log)
+        switch AppMaker.parse(text, exit: code, bundle: ref.path, title: j.titleID) {
+        case .made(let app, let warnings):
+            settings.remember(app); saveSettings()
+            r = JobResult(titleName: j.titleName, action: .makeApp, code: 0, message: "The app is ready: \((app.path as NSString).abbreviatingWithTildeInPath)", log: j.process.log,
+                          appPath: URL(fileURLWithPath: app.path), warnings: warnings)
+        case .refused(let why, let message):
+            r = JobResult(titleName: j.titleName, action: .makeApp, code: code == 0 ? 1 : code, message: [message, AppMaker.advice(why)].compactMap { $0 }.joined(separator: " "), log: j.process.log)
+        case .unreadable(let m):
+            r = JobResult(titleName: j.titleName, action: .makeApp, code: code == 0 ? 1 : code, message: m, log: j.process.log)
+        }
+        result = r
+        refreshApps()
+    }
+
+    /// Which made apps of this bundle are still there and still match the bundle's runtime + the game's profile (hashing the libs: off the main thread).
+    func refreshApps() {
+        let b = bundle, mine = settings.madeApps.filter { $0.bundle == bundleRef.path }
+        Task.detached(priority: .utility) {
+            var st: [String: AppStaleness] = [:], gone = Set<String>()
+            for a in mine {
+                if !FileManager.default.fileExists(atPath: a.path) { gone.insert(a.title); continue }
+                st[a.title] = a.staleness(against: RuntimeFingerprint.current(bundle: b, title: a.title))
+            }
+            let (s2, g2) = (st, gone)
+            await MainActor.run { self.appState = s2; self.appMissing = g2 }
+        }
+    }
+    func madeApp(_ id: String) -> MadeApp? { settings.madeApp(bundle: bundleRef, title: id) }
+
+    /// "Add to Dock": nothing in the Dock's settings is edited. The app is shown in Finder and the player drags it onto the Dock.
+    func addToDock(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        dockHint = "Drag the app from the Finder window onto the Dock. Nothing was changed for you."
+    }
+
     private func poll() {
         tick = Date()
         guard var j = job else { return }
@@ -295,6 +362,7 @@ final class LibraryModel: ObservableObject {
         timer?.invalidate(); timer = nil
         guard let j = job else { return }
         Log.write("finished \(j.action.label) \(j.titleID): exit \(code)")
+        if j.action == .makeApp { job = nil; timer = nil; images.removeAll(); finishedMakeApp(j, code: code); refresh(); return }
         result = JobResult(titleName: j.titleName, action: j.action, code: code, message: PlayExit.message(code, action: j.action), log: j.process.log)
         job = nil
         images.removeAll()

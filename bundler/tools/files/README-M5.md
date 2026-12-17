@@ -43,6 +43,11 @@ Only one `./play` runs at a time; a second one says so and exits.
 
 **Unreal titles (SAROS `./play SAROS`, Cronos `./play CRONOS`; the title ids PPSA07631 / PPSA24096 work too).** These two need a list of the engine's console variables made from *your own* game executable, or their graphics fixes do nothing (flicker, stalls, 100+ ms frames; Cronos may hit a render-fence timeout on a cold start). `./play` makes it by itself on the first start (about a minute, with the bundled `uecvar` tool), keeps it in `scratch/uecvar/` (it is never part of the bundle) and passes it to the game through the title's env file. Nothing to do. To use a list of your own: `./play SAROS --uecvar /path/to/list`. If the list cannot be made, SAROS stops with exit code 7 (send `scratch/uecvar/PPSA07631.log`); Cronos starts anyway with a note. `NPS5_OVERLAY_DIR` is only a developer's way to add an engine command line and is not needed.
 
+## 4a. A normal Mac app of a built game (app)
+
+- `./play --app ASTRO` (or `--app ALL`; `--to DIR` chooses the folder, default `~/Applications/nativeps5/`): a game app for this Mac. The game must be built and prepared first. The app is never put inside this folder.
+- `./play --pack ASTRO`: carry a built game to your other Mac (next section).
+
 ## 4b. Carry a built game to another Mac (pack)
 
 Once a game is built on one Mac (`./play SPARTA --build-only`), you can carry the finished build to your other Macs, so they skip the 15-40 minute translation:

@@ -378,4 +378,39 @@ if want pack; then echo "pack / unpack (carry a built game to another Mac), stab
   check "t5pack refuses a bundle with packs or built games" bash -c "grep -q 'nps5-pack' '$T5PACK' && grep -q 'scratch/apps' '$T5PACK'"
 fi
 
+if want app; then echo "app (./play --app: a Mac app through the engine; stub engine)"
+  AL="$TMPR/applink"; AOUT="$TMPR/apps out ü"
+  ap(){ local b="$1"; shift; (cd "$TMPR" && "${LP[@]}" PLAY_ROOT_LINK="$AL" FAKE_ID=PPSA21567 FAKE_RUN_RC=0 "$@" "$b/play" "${PA[@]}"); }
+  mkstub(){ mkdir -p "$B/nativeps5/tools"; cat > "$B/nativeps5/tools/pack_standalone_app.py" <<'PYS'
+import json, os, sys
+open(os.environ["NPS5_ROOT"] + "/scratch/engine.args", "a").write(" ".join(sys.argv[1:]) + "\n")
+m = os.environ.get("FAKE_ENGINE", "ok")
+t = sys.argv[sys.argv.index("--title") + 1]
+if m == "ok":
+    print("progress line"); print(json.dumps({"ok": True, "app": "/Apps/ASTRO BOT.app", "title": t, "name": "ASTRO BOT", "runtime": "keel", "libs": {"keel_gpu": "a" * 12, "libnps5_gpu": "b" * 12}, "profile_sha": "c" * 12, "warnings": ["w1"]}))
+elif m == "junk":
+    print("not json")
+else:
+    print(json.dumps({"ok": False, "title": t, "error": m, "message": "plain words for " + m})); sys.exit(1)
+PYS
+  }
+  mkbundle "$B"; echo v1 > "$B/VERSION.txt"; mkstub; PA=(--app ASTRO --to "$AOUT")
+  out=$(ap "$B" 2>&1); check "--app of a game that is not built: exit 1, says build first" [ $? = 1 ] && check "  ... message" grep -q "not built" <<<"$out"
+  check "  ... the engine was not called" [ ! -f "$B/scratch/engine.args" ]
+  PA=(ASTRO); out=$(ap "$B" 2>&1); mkdir -p "$B/scratch/apps"
+  PA=(--app ASTRO --to "$AOUT"); out=$(ap "$B" 2>&1); rc=$?
+  check "--app built game: rc 0, prints the app path" [ $rc = 0 ] && check "  ... path line" grep -q "app: ASTRO BOT -> /Apps/ASTRO BOT.app" <<<"$out"
+  check "  ... warnings are shown" grep -q "note: w1" <<<"$out"
+  check "  ... engine args: game, --title, --json, --to" grep -q -- "ASTRO.pkg --title PPSA21567 --json --to $AOUT\$" "$B/scratch/engine.args"
+  check "  ... nothing was written inside the bundle (no .app under it)" bash -c "[ -z \"\$(find '$B' -name '*.app' -newer '$B/VERSION.txt' ! -path '*/scratch/apps/*' | head -1)\" ]"
+  PA=(--app ASTRO --to "$B/out"); out=$(ap "$B" 2>&1); check "--to inside the bundle: refused, exit 2" [ $? = 2 ] && check "  ... says apps stay out" grep -q "inside this bundle" <<<"$out"
+  rm -f "$B/scratch/engine.args"; PA=(--app ASTRO --dry-run); out=$(ap "$B" 2>&1); check "--dry-run: rc 0, shows the call, engine not run" [ $? = 0 -a ! -f "$B/scratch/engine.args" ] && check "  ... DRY RUN line" grep -q "DRY RUN: would run: python3 .*--json" <<<"$out"
+  for e in not_built not_prepared no_overlay game_missing env_cap sign_failed; do PA=(--app ASTRO --to "$AOUT"); out=$(ap "$B" FAKE_ENGINE=$e 2>&1); check "refusal $e: exit 1, plain message shown" [ $? = 1 ] && check "  ... $e text" grep -q "plain words for $e" <<<"$out"; done
+  out=$(ap "$B" FAKE_ENGINE=junk 2>&1); check "engine gives no JSON: exit 1, says so" [ $? = 1 ] && check "  ... message" grep -q "no answer I can read" <<<"$out"
+  PA=(--app ALL --to "$AOUT"); out=$(ap "$B" 2>&1); check "--app ALL: one app per built game" [ $? = 0 ] && check "  ... one path line" [ "$(grep -c '^app: ASTRO BOT ->' <<<"$out")" = 1 ]
+  PA=(--app); out=$(ap "$B" 2>&1); check "--app without a game: exit 2" [ $? = 2 ]
+  PA=(--app ASTRO --to "$AOUT"); out=$(cd "$TMPR" && "${LP[@]}" FAKE_ID=PPSA21567 "$B/play" --app ASTRO --to "$AOUT" 2>&1); check "no stable root: --app refuses, exit 3" [ $? = 3 ]
+  check "t5pack refuses a bundle holding game apps" bash -c "grep -q 'out/\*.app' '$T5PACK'"
+fi
+
 PASS=$(grep -c '^ok' "$TMPR/results" 2>/dev/null); FAILN=$(grep -c '^FAIL' "$TMPR/results" 2>/dev/null); echo "passed ${PASS:-0}, failed ${FAILN:-0}"; [ "${FAILN:-0}" = 0 ] && [ "${PASS:-0}" -gt 0 ]
