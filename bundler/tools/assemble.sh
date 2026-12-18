@@ -44,7 +44,10 @@ git -C "$WT_NPS5" archive --prefix=nativeps5/ "$NPS5_REV" | tar -C "$B" -x
 # 2 translator: source (runtime sources compiled on the Mac) + trimpath binaries
 git -C "$WT_RECOMP" archive "$RECOMP_REV" | tar -C "$B/ps5recomp" -x
 # recomp fixes found by the M5 review, not yet in a recomp commit (tools/patches/*.patch, applied in name order; a patch that does not apply = error)
-for p in "$BUNDLER"/tools/patches/recomp-*.patch; do [ -f "$p" ] || continue; patch -s -p1 -d "$B/ps5recomp" < "$p"; echo "recomp patch $(basename "$p")" >> "$B/.patches"; done
+# A patch the recomp source already contains (a newer recomp release merged it) is skipped, so one bundler builds v2.0 and v2.0.1.
+for p in "$BUNDLER"/tools/patches/recomp-*.patch; do [ -f "$p" ] || continue
+  if patch -s -p1 -R --dry-run -f -d "$B/ps5recomp" < "$p" >/dev/null 2>&1; then echo "recomp patch $(basename "$p"): already in the recomp source, skipped"; continue; fi
+  patch -s -p1 -d "$B/ps5recomp" < "$p"; echo "recomp patch $(basename "$p")" >> "$B/.patches"; done
 rm -rf "$B"/ps5recomp/{vendor,tests,docs,scripts}
 if [ "$SRC_ONLY" = 0 ]; then
 for d in libatrac9 minimp3 spirv-cross; do mkdir -p "$B/ps5recomp/3rdparty/$d"; rsync -a --exclude .git "$RECOMP_3RDPARTY/$d/" "$B/ps5recomp/3rdparty/$d/"; done
