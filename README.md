@@ -14,6 +14,9 @@ bundle's `./play` and runs it as a black box (options in, exit code and log out)
   (the previous one kept as `<ID>.prev.log`), live progress ("Translating… 12 min", "Compiling shaders… 41 %"), Stop. One game at a time.
 - Detail panel: Play, Build only, Prepare shaders, Pack (when `./play --help` lists `--pack`), Export save, log, cover, game location
   (`--game`), add-ons on/off (`--no-dlc`).
+- Make Mac app (1.1.0, needs a nativeps5 v2.0.1 or newer bundle): turns a built, prepared game into a normal Mac app in
+  `~/Applications/nativeps5/` (made by the bundle's `tools/pack_standalone_app.py`; it points at your game files, nothing of the game is
+  copied in). The first start of the app prepares its shaders behind the loading card; "Rebuild app" shows when the bundle changed.
 - Cover art comes from your own game files at run time: `icon0.png` / `pic1.png` read straight from the `.pkg` (no first start
   needed) or from a dump's `sce_sys/`, a frame of your last run as backdrop or (on request) cover. Cached in
   `~/Library/Application Support/NPS5 Launcher/art/` (`NPS5_LAUNCHER_CACHE` moves it). None is in this repository or the app.

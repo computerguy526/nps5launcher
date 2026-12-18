@@ -93,7 +93,7 @@ public enum AppMaker {
 
     /// Why the button is off, or nil when it can be pressed.
     public static func disabledReason(built: Bool, shaders: ShaderCache, hasGame: Bool, hasEngine: Bool, busy: Bool) -> String? {
-        if !hasEngine { return "This bundle has no app maker. Use a newer bundle." }
+        if !hasEngine { return "This bundle has no app maker: it needs nativeps5 v2.0.1 or newer." }
         if busy { return "Another job is running. Wait for it to finish." }
         if !built { return "Build the game first (First start or Build only)." }
         if !hasGame { return "The game files were not found. Choose the game location below." }
